@@ -45,7 +45,10 @@ test('HOME family permissions, school setup, stable daily sets and idempotent cr
   assert.equal((await call('big','/profile','PUT',{user_id:'big',grade:4,auto_advance:true})).status,403);
   assert.equal((await call('mom','/profile','PUT',{user_id:'otherKid',grade:4,auto_advance:true})).status,403);
   for(const [id,grade]of [['big',4],['small',2]])assert.equal((await call('mom','/profile','PUT',{user_id:id,grade,auto_advance:true})).status,200);
-  const [one,two]=await Promise.all([call().then(r=>r.json()),call().then(r=>r.json())]);assert.equal(one.pool_size,440);assert.deepEqual(one.today.characters,two.today.characters);assert.equal(new Set(one.today.characters).size,3);
+  const firstSummary=await (await call('mom','/family')).json();
+  assert.ok(firstSummary.children.every(x=>x.today.characters.length===3 && x.mastery.length===0));
+  assert.equal(firstSummary.day, (await (await call('mom')).json()).day);
+  const [one,two]=await Promise.all([call().then(r=>r.json()),call().then(r=>r.json())]);assert.equal(one.pool_size,440);assert.deepEqual(one.today.characters,two.today.characters);assert.deepEqual(one.today.characters,firstSummary.children.find(x=>x.user_id==='big').today.characters);assert.equal(new Set(one.today.characters).size,3);
   assert.equal((await (await call('small')).json()).pool_size,80);
   const c=one.today.characters[0],body={day:one.day,character:c,user_id:'small'};
   const confirms=await Promise.all([call('big','/confirm','POST',body),call('big','/confirm','POST',body)]);assert.ok(confirms.every(r=>r.status===200));
@@ -56,7 +59,13 @@ test('HOME family permissions, school setup, stable daily sets and idempotent cr
   for(const char of one.today.characters)assert.equal((await call('big','/confirm','POST',{day:one.day,character:char})).status,200);
   const done=await (await call()).json();assert.equal(done.today.confirmed.length,3);assert.equal(done.mastery.length,3);
   assert.equal((await call('big','/review','POST',{character:c})).status,200);assert.equal((await call('big','/review','POST',{character:notToday})).status,400);
-  const summary=await (await call('mom','/family')).json();assert.equal(summary.children.length,2);assert.ok(summary.children.every(x=>x.user_id!=='otherKid'));assert.equal(summary.children.find(x=>x.user_id==='big').mastered,3);
+  const summary=await (await call('mom','/family')).json();assert.equal(summary.children.length,2);assert.ok(summary.children.every(x=>x.user_id!=='otherKid'));const eldest=summary.children.find(x=>x.user_id==='big');
+  assert.equal(eldest.mastered,3);
+  assert.deepEqual(eldest.mastery.map(x=>x.character).sort(),one.today.characters.slice().sort());
+  assert.equal(eldest.today.confirmed.length,3);
+  assert.equal(summary.children.find(x=>x.user_id==='small').mastery.length,0);
+  assert.equal((await call('mom','/confirm','POST',body)).status,403);
+  assert.equal((await call('other','/family')).status,403);
   assert.equal((await (await call('other','/family','GET',null,'other')).json()).children.length,1);
   assert.equal((await call('mom','/profile','PUT',{user_id:'big',grade:3,auto_advance:true})).status,200);assert.deepEqual((await (await call()).json()).today.characters,one.today.characters);
   // Expanding the new API does not modify existing accounts or prior application data.

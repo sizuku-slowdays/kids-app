@@ -262,3 +262,6 @@ home-workerに0029のテーブルを追加し、既存notification-center-apiの
 ### 2026-11-28 おせっかい通知の統合
 
 旧ローカル f66b733 のHOME用0029 migrationと通知Worker既存Cron連携を最新HOMEへ復元。DB/既存Binding/Cronの変更は追加migrationのみ。通知Workerは手動デプロイ要。
+
+### 2026-12-08：漢字の保護者表示
+home-worker の既存 daily-kanji API・D1 を使用。スキーマ変更なし。

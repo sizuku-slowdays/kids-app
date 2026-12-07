@@ -12,9 +12,9 @@ export function chooseThree(pool:string[],known:Set<string>,random=()=>crypto.ge
  const shuffle=(values:string[])=>{const a=[...values];for(let i=a.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
  return [...shuffle(pool.filter(c=>!known.has(c))),...shuffle(pool.filter(c=>known.has(c)))].slice(0,3);
 }
-async function state(env:Env,user:string,clock:ReturnType<typeof schoolClock>,create:boolean){
+async function state(env:Env,user:string,clock:ReturnType<typeof schoolClock>,create:boolean,household?:string){
  const profile=await env.DB.prepare('SELECT * FROM kanji_school_profiles WHERE user_id=?').bind(user).first<Profile>();
- if(!profile)return {profile:null,day:clock.day,school_year:clock.year,today:null,mastery:[],history:[]};
+ if(!profile||(household&&profile.household_id!==household))return {profile:null,day:clock.day,school_year:clock.year,today:null,mastery:[],history:[]};
  const grade=currentGrade(profile,clock.year),upper=Math.min(6,Math.max(1,grade-1));
  const pool=catalog.entries.filter(c=>c.grade<=upper).map(c=>c.character);
  const mastery=(await env.DB.prepare('SELECT character,first_learned_day,last_confirmed_day,confirmations FROM kanji_mastery WHERE user_id=? ORDER BY first_learned_day,character').bind(user).all()).results;
@@ -39,8 +39,11 @@ export async function dailyKanjiRoute(request:Request,env:Env,user:string,readBo
  const guardian=ctx.configure&&!children.some(c=>c.user_id===user)&&ctx.rows.find(r=>r.id===user)?.age_kind!=='child';
  if(path==='/family'&&request.method==='GET'){
   peopleCheck(guardian,'保護者だけが確認できます',403);
-  const rows=[];for(const c of children){const s=await state(env,c.user_id,clock,false);rows.push({...c,profile:s.profile,mastered:s.mastery.length,today:s.today,history:s.history.slice(0,30)});}
-  return peopleReply({groups,household_id:group.id,school_year:clock.year,children:rows});
+  const rows=await Promise.all(children.map(async c=>{
+   const s=await state(env,c.user_id,clock,true,group.id);
+   return {...c,profile:s.profile,mastered:s.mastery.length,mastery:s.mastery,today:s.today,history:s.history.slice(0,30)};
+  }));
+  return peopleReply({groups,household_id:group.id,day:clock.day,school_year:clock.year,children:rows});
  }
  if(path==='/profile'&&request.method==='PUT'){
   peopleCheck(guardian,'学年設定は保護者が行えます',403);const body=await readBody(request);

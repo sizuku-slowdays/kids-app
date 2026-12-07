@@ -49,10 +49,29 @@ function book(){
  paint();
 }
 async function family(){
- const result=await api('/family');const box=el('section',undefined,'panel');box.append(el('h2','おうちの人の確認・学年設定'));
+ const result=await api('/family');if(view!=='family'||result.household_id!==group)return;const box=el('section',undefined,'panel');box.append(el('h2','姉妹の学習記録'),el('p',result.day,'muted'));
  const groups=el('select');groups.setAttribute('aria-label','家庭');result.groups.forEach(g=>groups.add(new Option(g.name,g.id)));groups.value=group;groups.onchange=()=>{group=groups.value;load();};box.append(groups,el('p',result.school_year+'年度。自動進級は毎年4月1日から。今日の3文字は、学年を変えてもその日は変わりません。','muted'));
  if(!result.children.length)box.append(el('p','HOMEで子どものアカウントを紐づけてから設定してください。'));
- for(const c of result.children){const row=el('section',undefined,'family-row');row.append(el('h2',c.display_name),el('p',c.mastered+'文字 / 今日 '+(c.today?.confirmed.length||0)+' / 3','muted'));const form=el('form'),grade=el('select');grade.setAttribute('aria-label',c.display_name+'の学年');for(let g=1;g<=9;g++)grade.add(new Option(gradeName(g),g));grade.value=c.profile?.current_grade||2;const auto=el('input');auto.type='checkbox';auto.checked=c.profile?!!c.profile.auto_advance:true;const autoLabel=el('label','毎年4月に自動進級');autoLabel.prepend(auto);const submit=el('button','学年を保存','primary');submit.type='submit';form.append(grade,autoLabel,submit);form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{await api('/profile','PUT',{user_id:c.user_id,grade:Number(grade.value),auto_advance:auto.checked});status.textContent='学年を保存しました';await load();}catch(err){status.textContent=err.message;submit.disabled=false;}};row.append(form);if(c.history.length){const d=el('details'),list=el('div',undefined,'history');d.append(el('summary','最近の学習を見る'));for(const h of c.history)list.append(el('p',h.study_day+'　'+h.character+'　'+(h.kind==='review'?'復習':'今日の確認')));d.append(list);row.append(d);}box.append(row);}root.append(box);
+ for(const c of result.children){const row=el('section',undefined,'family-row');row.append(el('h2',c.display_name),el('p',c.mastered+'文字 / 今日 '+(c.today?.confirmed.length||0)+' / 3','muted'));const form=el('form'),grade=el('select');grade.setAttribute('aria-label',c.display_name+'の学年');for(let g=1;g<=9;g++)grade.add(new Option(gradeName(g),g));grade.value=c.profile?.current_grade||2;const auto=el('input');auto.type='checkbox';auto.checked=c.profile?!!c.profile.auto_advance:true;const autoLabel=el('label','毎年4月に自動進級');autoLabel.prepend(auto);const submit=el('button','学年を保存','primary');submit.type='submit';form.append(grade,autoLabel,submit);form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{await api('/profile','PUT',{user_id:c.user_id,grade:Number(grade.value),auto_advance:auto.checked});status.textContent='学年を保存しました';await load();}catch(err){status.textContent=err.message;submit.disabled=false;}};const todayTitle=el('h3','今日の3文字');row.append(todayTitle);
+ if(c.today){
+  const chars=el('div',undefined,'book-grid');
+  for(const char of c.today.characters){
+   const done=c.today.confirmed.includes(char);
+   const tile=el('div',undefined,'reading');
+   tile.append(el('strong',char),el('small',done?'覚えた ✓':'これから'));
+   chars.append(tile);
+  }
+  row.append(chars);
+ }else row.append(el('p','学年を設定すると、今日の3文字が表示されます。','muted'));
+ const learned=el('details');
+ learned.append(el('summary','覚えた漢字（'+c.mastered+'文字）'));
+ if(c.mastery.length){
+  const list=el('ul');
+  for(const item of c.mastery)list.append(el('li',item.character+'　'+item.first_learned_day+' に覚えた'));
+  learned.append(list);
+ }else learned.append(el('p','まだ「覚えた」の記録はありません。','muted'));
+ const settings=el('details');settings.append(el('summary','学年設定'),form);settings.open=!c.profile;
+ row.append(learned,settings);if(c.history.length){const d=el('details'),list=el('div',undefined,'history');d.append(el('summary','最近の学習を見る'));for(const h of c.history)list.append(el('p',h.study_day+'　'+h.character+'　'+(h.kind==='review'?'復習':'今日の確認')));d.append(list);row.append(d);}box.append(row);}root.append(box);
 }
 document.getElementById('close').onclick=()=>document.getElementById('detail').close();document.getElementById('detail').addEventListener('close',()=>animationToken++);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});

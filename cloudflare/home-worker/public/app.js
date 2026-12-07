@@ -210,7 +210,15 @@ async function home() {
       root.append(link);
     }
   }
-  const visibleApps=apps.filter(a=>a.visible);
+  const kanjiApp=apps.find(a=>a.id==='daily-kanji');
+  const kanjiShortcut=kanjiApp&&me.groups.some(g=>g.kind==='household'&&['owner','admin'].includes(g.role));
+  if(kanjiShortcut){
+    const link=el('a',null,'previous-home');
+    link.href=kanjiApp.path;
+    link.append(el('span','📖','icon'),el('strong','まいにち漢字3文字・学習を見る'),el('small','›'));
+    root.append(link);
+  }
+  const visibleApps=apps.filter(a=>a.visible&&!(kanjiShortcut&&a.id==='daily-kanji'));
   const legacyHome=me.groups.some(g=>g.kind==="household"&&g.workspace_mode==="legacy");
   const isMamaHome=me.groups.some(g=>g.kind==="household"&&g.workspace_mode==="legacy"&&["owner","admin"].includes(g.role));
   document.body.classList.toggle("mama-home",isMamaHome);

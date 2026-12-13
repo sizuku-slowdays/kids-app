@@ -168,3 +168,21 @@ dialog{border-radius:24px;box-shadow:0 15px 65px #47313f33}dialog::backdrop{back
 .income-budget-grid .metric {gap:.4rem;flex-wrap:wrap;font-size:.9rem}
 .next-card-budget details .row {font-size:.9rem}
 @media(max-width:600px){.income-budget-grid{grid-template-columns:1fr}}
+
+.csv-import [hidden]{display:none!important}
+.csv-totals{margin:.65em 0;font-weight:700;line-height:1.6}
+.csv-list{list-style:none;padding:0;margin:0 0 .8rem}
+.csv-list>li{padding:.6rem 0;border-top:1px solid var(--line);min-width:0}
+.csv-line{display:grid;grid-template-columns:6.8rem minmax(0,1fr) max-content;align-items:baseline;gap:.1rem .65rem}
+.csv-line strong:not(.csv-amount){overflow-wrap:anywhere}
+.csv-class{grid-column:2/-1;color:inherit;opacity:.8}
+.csv-amount{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.csv-import .csv-list details,.csv-import .csv-list p{margin:.25rem 0}
+.csv-import .csv-list summary{font-size:.83rem}
+.csv-import .csv-exception{padding:.45rem .6rem;margin-top:.35rem;border-inline-start:3px solid var(--line)}
+.csv-import input[type=file]{max-width:100%;min-width:0}
+@media(max-width:540px){
+ .csv-line{grid-template-columns:minmax(0,1fr) max-content;gap:.1rem .5rem}
+ .csv-line>small:first-child,.csv-class{grid-column:1/-1}
+ .csv-import button[type=submit]{width:100%}
+}

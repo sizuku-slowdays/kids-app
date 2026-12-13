@@ -67,7 +67,7 @@ export function assignCardBilling(s,d,{monthDate,businessDate,ensureMonth}){
  if(entries.some(e=>e.ledgerIncluded)||s.startDate&&due>=s.startDate)ensureMonth(s,d.month);
  return s;
 }
-export function importCardRows(s,d,{cleanEntry,activeEntry,businessDate,monthDate,ensureMonth,now}){
+export function importCardRows(s,d,{cleanEntry,activeEntry,businessDate,monthDate,ensureMonth,ensureCardBill,now}){
  requireValue(d.confirm===true&&['pink','visa'].includes(d.cardId)&&Array.isArray(d.rows)&&d.rows.length<=500&&d.rows.length>0,'カードと取り込む明細を確認してください');
  monthDate(d.statementMonth,1);const card=s.cards.find(c=>c.id===d.cardId);requireValue(card,'カードが見つかりません');
  s.csvImports||={};const seen=new Set(),matched=new Set(d.rows.map(row=>s.csvImports[row.key]).filter(Boolean));
@@ -76,7 +76,7 @@ export function importCardRows(s,d,{cleanEntry,activeEntry,businessDate,monthDat
   const billing=csvBilling(row,d.statementMonth);
   if(s.csvImports[row.key]){
    const prior=s.entries.find(e=>e.id===s.csvImports[row.key]);
-   if(prior?.csvBilling?.status==='pending'&&billing?.status==='confirmed')assignCardBilling(s,{entryId:prior.id,month:billing.month,confirm:true},{monthDate,businessDate,ensureMonth});
+   if(prior&&!prior.void&&prior.csvBilling?.status==='pending'&&billing?.status==='confirmed')assignCardBilling(s,{entryId:prior.id,month:billing.month,confirm:true},{monthDate,businessDate,ensureMonth});
    continue;
   }
   requireValue(typeof row.merchant==='string'&&row.merchant.trim()&&row.merchant.length<=500,'店名を確認してください');
@@ -90,9 +90,20 @@ export function importCardRows(s,d,{cleanEntry,activeEntry,businessDate,monthDat
    requireValue(match&&!matched.has(match.id)&&(!used.includes(match.id)||row.autoMatch===true&&merchantKey(match.merchant||match.memo)===merchantKey(row.merchant)),'対応する手入力の明細を確認してください');
    if(row.autoMatch===true)requireValue(merchantKey(match.merchant||match.memo)===merchantKey(row.merchant),'店名が一致しません');
    matched.add(match.id);
-   if(match.csvBilling?.status==='pending'&&billing?.status==='confirmed')assignCardBilling(s,{entryId:match.id,month:billing.month,confirm:true},{monthDate,businessDate,ensureMonth});
-   if(row.autoMatch===true&&used.includes(match.id))continue;
+   const resolvesPending=match.csvBilling?.status==='pending'&&billing?.status==='confirmed';
+   if(resolvesPending)assignCardBilling(s,{entryId:match.id,month:billing.month,confirm:true},{monthDate,businessDate,ensureMonth});
+   if(row.autoMatch===true&&used.includes(match.id)){
+    if(d.automatic===true&&resolvesPending)s.csvImports[row.key]=match.id;
+    continue;
+   }
    if(billing?.status==='pending'){requireValue(!s.bills.some(b=>b.cardId===d.cardId&&b.status==='confirmed'&&b.month===match.dueDate?.slice(0,7)),'引落済みの明細です。確定済み取引は請求月未確定に変更できません');match.csvBilling=billing;match.dueDate=null;match.csvImported=true;}
+   if(d.automatic===true&&billing?.status==='confirmed'&&!match.csvBilling){
+    const month=match.dueDate?.slice(0,7);
+    requireValue(!s.bills.some(b=>b.cardId===d.cardId&&b.status==='confirmed'&&[month,billing.month].includes(b.month))||month===billing.month,'引落済みの明細の請求月は変更できません');
+    match.csvBilling=billing;
+    if(match.ledgerIncluded)match.dueDate=businessDate(monthDate(billing.month,card.paymentDay),s.holidays);
+    if(match.ledgerIncluded||s.startDate&&businessDate(monthDate(billing.month,card.paymentDay),s.holidays)>=s.startDate)ensureMonth(s,billing.month);
+   }
    if(modern)match.merchant ||= row.merchant;
    s.csvImports[row.key]=match.id;if(!s.classificationVersion&&row.remember===undefined&&match.splits.length===1){s.merchantCategories||={};s.merchantCategories[merchantKey(row.merchant)]=match.splits[0].category;}continue;
   }
@@ -102,11 +113,15 @@ export function importCardRows(s,d,{cleanEntry,activeEntry,businessDate,monthDat
   if(row.action==='plan')requireValue(fixed&&row.signedAmount>0,'対応するカード固定費を確認してください');
   if(row.action==='add')requireValue(!pending.length||row.separate===true,'同月同額のカード固定費があります。対応付けるか別の購入であることを確認してください');
   requireValue(!candidates.some(e=>!used.includes(e.id))||row.separate===true,'重複候補があります。別の購入であることを確認してください');
-  requireValue(Object.hasOwn(s.categories.tree,row.category),'カテゴリを選んでください');
-  requireValue(!row.middle||Object.hasOwn(s.categories.tree[row.category],row.middle),'中カテゴリを確認してください');
+  const uncategorized=d.automatic===true&&!row.category;
+  const category=uncategorized?'その他':row.category;
+  const middle=uncategorized?'未整理':row.middle;
+  requireValue(Object.hasOwn(s.categories.tree,category),'カテゴリを選んでください');
+  requireValue(uncategorized||!middle||Object.hasOwn(s.categories.tree[category],middle),'中カテゴリを確認してください');
   requireValue(row.advance!==true||row.signedAmount>0&&typeof row.counterparty==='string'&&row.counterparty.trim(),'立替先を入力してください');
-  const entry=cleanEntry({id:'csv-'+row.key,date:row.date,type:row.signedAmount<0?'refund':row.advance===true?'advance':'expense',counterparty:row.advance===true?String(row.counterparty||'').trim():'',amount:Math.abs(row.signedAmount),payment:d.cardId,category:row.category,middle:row.middle,person:row.person,spendingKind:row.spendingKind,savingsKind:row.savingsKind,purchase:row.purchase,merchant:modern?row.merchant:undefined,memo:row.merchant},now);
+  const entry=cleanEntry({id:'csv-'+row.key,date:row.date,type:row.signedAmount<0?'refund':row.advance===true?'advance':'expense',counterparty:row.advance===true?String(row.counterparty||'').trim():'',amount:Math.abs(row.signedAmount),payment:d.cardId,category,middle,person:row.person,spendingKind:row.spendingKind,savingsKind:row.savingsKind,purchase:row.purchase,merchant:modern?row.merchant:undefined,memo:row.merchant},now);
   const include=!!s.startDate&&entry.date>=s.startDate;
+  if(d.automatic===true&&include&&billing?.status!=='pending')requireValue(!s.bills.some(b=>b.cardId===d.cardId&&b.status==='confirmed'&&b.month===d.statementMonth),'引落済みの請求月に新規明細があります。カードと請求月を確認してください');
   activeEntry(s,entry,now,include);
   if(billing)entry.csvBilling=billing;
   else if(!include)entry.csvBilling={status:'confirmed',month:d.statementMonth};
@@ -114,10 +129,11 @@ export function importCardRows(s,d,{cleanEntry,activeEntry,businessDate,monthDat
   else if(include)entry.dueDate=businessDate(monthDate(d.statementMonth,card.paymentDay),s.holidays);
   if(fixed){fixed.status='confirmed';fixed.entryId=entry.id;fixed.version++;}
   if(!include&&s.startDate&&entry.date<s.startDate&&entry.csvBilling?.status==='confirmed'&&card.accountId&&card.paymentDay&&businessDate(monthDate(entry.csvBilling.month,card.paymentDay),s.holidays)>=s.startDate)ensureMonth(s,entry.csvBilling.month);
+  if(d.automatic===true&&include&&billing?.status!=='pending')ensureCardBill(s,card,d.statementMonth);
   entry.csvImported=true;s.csvImports[row.key]=entry.id;
   // A linked manual entry keeps its original classification and ledger effects.
   const key=merchantKey(row.merchant);s.merchantCategories||={};
-  if(!s.merchantCategories[key]?.disabled&&row.remember===true){
+  if(!uncategorized&&!s.merchantCategories[key]?.disabled&&row.remember===true){
    s.merchantCategories[key]={category:row.category,middle:entry.splits[0].middle,person:entry.splits[0].person};
   }else if(!modern)s.merchantCategories[key]=row.category;
  }

@@ -265,3 +265,7 @@ home-workerに0029のテーブルを追加し、既存notification-center-apiの
 
 ### 2026-12-08：漢字の保護者表示
 home-worker の既存 daily-kanji API・D1 を使用。スキーマ変更なし。
+
+
+### 2026-12-13：楽天カードCSVの自動取り込み
+既存 home-worker の csv.import と明細・仕訳を再利用。D1スキーマ、Worker設定と権限の変更なし。

@@ -1,8 +1,9 @@
+import {incomeDefaults} from "../src/budget-card-budget.js";
 import {budgetCalendarItems} from '../src/budget-calendar.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newBudget,applyBudgetCommand,budgetSummary,accountBalance,cardBalance,missingBudgetMonths} from '../src/budget-core.js';
-import {parseCsv,parseRakutenCsv,decodeCardCsv,fingerprint,suggestCategory,merchantKey,matchCsvRows} from '../public/apps/household-budget/card-csv.js';
+import {parseCsv,parseRakutenCsv,decodeCardCsv,fingerprint,suggestCategory,merchantKey,matchCsvRows,detectStatementMonth,planCsvImport} from '../public/apps/household-budget/card-csv.js';
 let serial=0;
 const run=(s,type,data,today='2026-11-07')=>applyBudgetCommand(s,{type,data},{today,eventId:'import-test-'+(++serial)});
 function started(){let s=newBudget();s.startDate='2026-11-01';s.accounts[0].opening=100000;s.accounts[0].openingDate=s.startDate;for(const c of s.cards)Object.assign(c,{opening:0,accountId:'bank-0',closingDay:31,paymentDay:27,monthOffset:1});return s;}
@@ -162,4 +163,112 @@ test('CSV advances enter existing settlement flow, and reimport does not duplica
  assert.equal(budgetSummary(s,'2026-11-07').advances[0].remaining,0);
  assert.equal(cardBalance(s,'visa','2026-11-07'),1200);
  assert.equal(accountBalance(s,'bank-0','2026-11-07'),101200);
+});
+
+const csvHeader='利用日,利用店名・商品名,利用金額,支払方法,支払月\n';
+async function autoPreview(state,text,name='enavi202612(0000).csv',card='visa'){
+ const rows=parseRakutenCsv(text);
+ const month=detectStatementMonth(name,text,rows);
+ assert.ok(month);
+ const keyed=await Promise.all(rows.map(async row=>({...row,key:await fingerprint(card,row)})));
+ return {month,...planCsvImport(state,card,keyed,month)};
+}
+function autoImport(state,preview,extra={}){
+ const rows=[...preview.updates,...preview.newRows.map(({row,suggestion,requiresReview,automaticPlan})=>{
+  assert.equal(requiresReview,false);
+  return {...row,...suggestion,remember:false,action:automaticPlan?'plan':'add',planId:automaticPlan?.id};
+ })];
+ return run(state,'csv.import',csv(rows,{statementMonth:preview.month,automatic:true,...extra}));
+}
+test('Automatic statement month uses filename, metadata and bounded purchase dates, with conflicts left for review',()=>{
+ const text=csvHeader+'2026/12/4,TEST STORE,1200,１回払い,１月';
+ const rows=parseRakutenCsv(text);
+ assert.equal(detectStatementMonth('enavi202701(0000).csv',text,rows),'2027-01');
+ assert.equal(detectStatementMonth('renamed.csv',text,rows),'2027-01');
+ assert.equal(detectStatementMonth('enavi202612(0000).csv',text,rows),'');
+ const declared='ご請求月,2027年1月\n'+text;
+ assert.equal(detectStatementMonth('renamed.csv',declared,parseRakutenCsv(declared)),'2027-01');
+ const pending=text.replace('１月','１月以降');
+ assert.equal(detectStatementMonth('renamed.csv',pending,parseRakutenCsv(pending)),'');
+ assert.equal(detectStatementMonth('enavi202612(0000).csv',pending,parseRakutenCsv(pending)),'2026-12');
+});
+test('Automatic CSV reimport and a growing statement keep only newly added identical occurrences',async()=>{
+ const row='2026/11/4,ﾃｽﾄｼｮｯﾌﾟ,1200,1回払い,12月';
+ let s=started(), preview=await autoPreview(s,csvHeader+row);
+ assert.equal(preview.newRows.length,1);
+ assert.deepEqual(preview.newRows[0].suggestion,{});
+ s=autoImport(s,preview);
+ assert.equal(s.entries[0].splits[0].category,'その他');
+ assert.equal(s.entries[0].splits[0].middle,'未整理');
+ assert.equal(s.entries[0].splits[0].person,'');
+ preview=await autoPreview(s,csvHeader+row.replace('ﾃｽﾄｼｮｯﾌﾟ','テストショップ'));
+ assert.equal(preview.excluded,1);
+ assert.equal(preview.newRows.length+preview.updates.length,0);
+ preview=await autoPreview(s,csvHeader+row+'\n'+row);
+ assert.equal(preview.excluded,1);
+ assert.equal(preview.newRows.length,1);
+ s=autoImport(s,preview);
+ const totals=budgetSummary(s,'2026-11-07');
+ assert.equal(totals.cards.find(c=>c.id==='visa').bills.find(b=>b.month==='2026-12').expected,2400);
+ assert.equal(totals.cardBudget.registered,2400);
+ assert.equal(accountBalance(s,'bank-0','2026-11-07'),100000);
+ assert.equal(cardBalance(s,'visa','2026-11-07'),2400);
+ assert.equal((await autoPreview(s,csvHeader+row+'\n'+row)).newRows.length,0);
+ assert.equal((await autoPreview(s,csvHeader+row,undefined,'pink')).newRows.length,1);
+});
+test('Automatic pending-to-confirmed update preserves classification and advance details, even with a changed method label',async()=>{
+ const pending=csvHeader+'2026/11/4,TEST STORE,1200,1回払い,12月以降';
+ const final=csvHeader+'2026/11/4,TEST STORE,1200,一括,12月';
+ let s=started();
+ const first=await autoPreview(s,pending,'enavi202611(0000).csv');
+ s=run(s,'csv.import',csv([{...first.newRows[0].row,category:'食費',person:'家族共通',advance:true,counterparty:'精算相手',action:'add'}],{automatic:true,statementMonth:first.month}));
+ const before=structuredClone(s.journal),entry=structuredClone(s.entries[0]);
+ const update=await autoPreview(s,final);
+ assert.equal(update.updates.length,1);
+ s=autoImport(s,update);
+ assert.equal(s.entries.length,1);
+ assert.deepEqual(s.entries[0].splits,entry.splits);
+ assert.equal(s.entries[0].counterparty,entry.counterparty);
+ assert.equal(s.entries[0].type,'advance');
+ assert.equal(s.entries[0].csvBilling.month,'2026-12');
+ assert.deepEqual(s.journal,before);
+ const again=await autoPreview(s,final);
+ assert.equal(again.newRows.length+again.updates.length,0);
+});
+test('Same-merchant history classifies new rows, with ambiguous nonmatching amounts left alone',async()=>{
+ let s=run(started(),'entry.add',{id:'existing-1',type:'expense',date:'2026-11-03',amount:800,payment:'visa',category:'食費',person:'自分',merchant:'テスト店'});
+ let preview=await autoPreview(s,csvHeader+'2026/11/4,ﾃｽﾄ店,1100,1回払い,12月');
+ assert.equal(preview.newRows[0].suggestion.category,'食費');
+ s=run(s,'entry.add',{id:'different-1',type:'expense',date:'2026-11-04',amount:1100,payment:'visa',category:'日用品',merchant:'別店舗'});
+ preview=await autoPreview(s,csvHeader+'2026/11/4,ﾃｽﾄ店,1100,1回払い,12月');
+ assert.equal(preview.newRows[0].requiresReview,true);
+ assert.equal(preview.newRows[0].candidates[0].id,'different-1');
+});
+
+test('CSV updates available card budget exactly once and bank cash only changes at withdrawal',async()=>{
+ let s=started();
+ for(const month of ['2026-11','2026-12'])s=run(s,'cashflow.funds',{month,living:0,carry:0,goals:[]});
+ s=run(s,'cashflow.incomeRules',{rules:incomeDefaults.map(rule=>({...rule,day:11,accountId:'bank-0'}))});
+ for(const cardId of ['pink','visa'])s=run(s,'bill.estimate',{cardId,month:'2026-11',amount:0,status:'confirmed',checkedDate:'2026-11-07'});
+ s=run(s,'bill.estimate',{cardId:'pink',month:'2026-12',amount:0,status:'confirmed',checkedDate:'2026-11-07'});
+ s=run(s,'bill.estimate',{cardId:'visa',month:'2026-12',amount:0,status:'confirmed',checkedDate:'2026-11-07'});
+ // Start this statement from its itemized detail instead of a known total.
+ const bill=s.bills.find(b=>b.cardId==='visa'&&b.month==='2026-12');
+ bill.actual=null;
+ bill.appEstimate=null;
+ const text=csvHeader+'2026/11/4,TEST STORE,1200,1回払い,12月';
+ s=autoImport(s,await autoPreview(s,text));
+ const start=budgetSummary(s,'2026-11-07').cardBudget;
+ assert.equal(typeof start.usable,'number',JSON.stringify(start.issues));
+ const preview=await autoPreview(s,text+'\n2026/11/5,TEST STORE,1200,1回払い,12月');
+ s=autoImport(s,preview);
+ const imported=budgetSummary(s,'2026-11-07').cardBudget;
+ assert.equal(imported.usable,start.usable-1200);
+ assert.equal(accountBalance(s,'bank-0','2026-11-07'),100000);
+ s=autoImport(s,preview);
+ assert.equal(budgetSummary(s,'2026-11-07').cardBudget.usable,imported.usable);
+ const planned=s.bills.find(b=>b.id===bill.id);
+ s=run(s,'bill.confirm',{id:planned.id,version:planned.version},'2026-12-28');
+ assert.equal(accountBalance(s,'bank-0','2026-12-28'),97600);
+ assert.equal(cardBalance(s,'visa','2026-12-28'),0);
 });

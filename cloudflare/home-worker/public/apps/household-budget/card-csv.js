@@ -63,7 +63,7 @@ export function suggestCategory(state,merchant){
  if(saved?.disabled)return {category:'',source:'自動提案を停止中'};
  const rule=typeof saved==='string'?{category:saved}:saved;
  const prior=state.entries.filter(e=>!e.void&&merchantKey(e.merchant||e.memo)===key&&e.splits.length===1).sort((a,b)=>b.date.localeCompare(a.date));
- const valid=part=>part&&Object.hasOwn(state.categories.tree,part.category);
+ const valid=part=>part&&part.middle!=='未整理'&&Object.hasOwn(state.categories.tree,part.category);
  const mixed=/AMAZON|アマゾン|楽天市場/.test(key);
  if(valid(rule))return {...rule,source:'保存した店名の分類',review:mixed||!!state.classificationVersion,ambiguous:mixed};
  const known=prior.map(e=>e.splits[0]).filter(valid);
@@ -79,8 +79,8 @@ export function suggestCategory(state,merchant){
 }
 
 // Reserve direct fingerprints first, then consume exact existing transactions once.
-export function matchCsvRows(state,card,rows){
- const imports=state.csvImports||{},reserved=new Set(),result=new Map();
+export function matchCsvRows(state,card,rows,{automatic=false}={}){
+ const imports=state.csvImports||{},imported=new Set(Object.values(imports)),reserved=new Set(),result=new Map();
  for(const row of rows){
   if(row.error||!imports[row.key])continue;
   const id=imports[row.key];
@@ -89,8 +89,76 @@ export function matchCsvRows(state,card,rows){
  for(const row of rows){
   if(row.error||result.has(row.key))continue;
   const eligible=csvCandidates(state,card,row).filter(e=>!reserved.has(e.id)&&merchantKey(e.merchant||e.memo)===merchantKey(row.merchant));
-  const entry=eligible.find(e=>Object.values(imports).includes(e.id))||eligible[0];
-  if(entry){reserved.add(entry.id);result.set(row.key,{id:entry.id,registered:Object.values(imports).includes(entry.id)});}
+  const pending=automatic?eligible.filter(e=>imported.has(e.id)&&e.csvBilling?.status==='pending'&&!row.billingDeferred&&row.paymentMonth):[];
+  const manual=eligible.filter(e=>!imported.has(e.id));
+  const entry=automatic?(pending.length===1&&!manual.length?pending[0]:!pending.length?manual[0]:null):eligible.find(e=>imported.has(e.id))||eligible[0];
+  if(entry){reserved.add(entry.id);result.set(row.key,{id:entry.id,registered:imported.has(entry.id),updateBilling:pending.includes(entry)});}
  }
  return result;
+}
+
+// Year-qualified statements in the name or metadata take priority. For a
+// renamed file infer the year only from recent, non-deferred purchases.
+export function detectStatementMonth(filename,text,rows){
+ const unambiguous=values=>[...new Set(values)].length===1?values[0]:'';
+ const named=String(filename).normalize('NFKC').match(/^enavi(20\d{2})(0[1-9]|1[0-2])(?=[( ._-]|$)/i);
+ const declared=parseCsv(text).flatMap(cells=>{
+  if(cells.some(cell=>aliases.date.includes(headerKey(cell))))return [];
+  const match=cells.join(' ').normalize('NFKC').match(/^\s*(?:ご?請求月|お?支払月|ご請求年月)\s*[:：]?\s*(20\d{2})\s*[年/-]\s*(\d{1,2})(?:月|\s|$)/);
+  return match&&Number(match[2])>=1&&Number(match[2])<=12?[match[1]+'-'+match[2].padStart(2,'0')]:[];
+ });
+ if(named)declared.push(named[1]+'-'+named[2]);
+ const exact=rows.filter(r=>!r.error&&!r.billingDeferred&&r.billingMonthNumber);
+ const agrees=month=>month&&exact.every(row=>row.billingMonthNumber===Number(month.slice(5)));
+ if(declared.length){
+  const month=unambiguous(declared);
+  return agrees(month)?month:'';
+ }
+ if(!exact.length||new Set(exact.map(row=>row.billingMonthNumber)).size!==1)return '';
+ const candidates=exact.filter(row=>!row.method||/^1回(?:払い)?$/.test(merchantKey(row.method))).flatMap(row=>{
+  const [year,month]=row.date.split('-').map(Number);
+  const delta=(row.billingMonthNumber-month+12)%12;
+  return delta<=2?[(year+(month+delta>12?1:0))+'-'+String(row.billingMonthNumber).padStart(2,'0')]:[];
+ });
+ return unambiguous(candidates);
+}
+
+export function automaticCategory(state,merchant){
+ const guess=suggestCategory(state,merchant);
+ const allowed=Object.hasOwn(state.categories.tree,guess.category);
+ if(!allowed||guess.ambiguous||guess.middle==='未整理'||state.categories.hidden?.includes(guess.category))return {};
+ if(guess.source==='店名から推測')return {};
+ return {category:guess.category,middle:Object.hasOwn(state.categories.tree[guess.category],guess.middle)?guess.middle:'',person:guess.person||''};
+}
+
+export function planCsvImport(state,card,rows,statementMonth){
+ const eligibleRows=rows.filter(row=>row.billingDeferred||!row.billingMonthNumber||row.billingMonthNumber===Number(statementMonth.slice(5)));
+ const matches=matchCsvRows(state,card,eligibleRows,{automatic:true});
+ const entries=new Map(state.entries.map(e=>[e.id,e]));
+ const usedEntries=new Set([...matches.values()].map(m=>m.id));
+ const importedIds=new Set(Object.values(state.csvImports||{}));
+ const usedPlans=new Set(),newRows=[],updates=[],ignored=[];
+ let excluded=0;
+ for(const row of rows){
+  if(row.error||(!row.billingDeferred&&row.billingMonthNumber&&row.billingMonthNumber!==Number(statementMonth.slice(5)))){
+   ignored.push({...row,error:row.error||'選択した請求月と異なります'});continue;
+  }
+  const match=matches.get(row.key);
+  if(match){
+   excluded++;
+   const entry=entries.get(match.id);
+   if(entry&&!entry.void&&(!match.registered||(entry.csvBilling?.status==='pending'&&!row.billingDeferred&&row.paymentMonth)||(!row.billingDeferred&&match.updateBilling))){
+    updates.push({...row,action:'match',entryId:match.id,autoMatch:true});
+   }
+   continue;
+  }
+  const candidates=csvCandidates(state,card,row).filter(e=>!usedEntries.has(e.id));
+  const plans=row.signedAmount>0?state.plans.filter(p=>p.status==='planned'&&p.payment===card&&p.amount===row.signedAmount&&p.month===row.date.slice(0,7)&&!usedPlans.has(p.id)):[];
+  const exactPlans=plans.filter(p=>merchantKey(p.name)===merchantKey(row.merchant));
+  const automaticPlan=!candidates.length&&exactPlans.length===1?exactPlans[0]:null;
+  if(automaticPlan)usedPlans.add(automaticPlan.id);
+  newRows.push({row,candidates:candidates.filter(e=>!importedIds.has(e.id)),alreadyImported:candidates.some(e=>importedIds.has(e.id)),plans,
+   requiresReview:!automaticPlan&&(candidates.length>0||plans.length>0),automaticPlan,suggestion:automaticCategory(state,row.merchant)});
+ }
+ return {newRows,updates,ignored,excluded};
 }

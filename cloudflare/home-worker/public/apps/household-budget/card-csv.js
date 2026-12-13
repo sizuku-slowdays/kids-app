@@ -90,20 +90,36 @@ export function suggestCategory(state,merchant){
  return match?{category:match[1],source:'店名から推測',review:!!state.classificationVersion}:{category:'',source:'分類が必要'};
 }
 
+function canConfirmPending(entry,row,statementMonth){
+ return entry.csvBilling?.status==='pending'&&!row.billingDeferred&&row.billingMonthNumber>0&&
+  statementMonth>=entry.csvBilling.earliestMonth;
+}
+
 // Reserve direct fingerprints first, then consume exact existing transactions once.
-export function matchCsvRows(state,card,rows,{automatic=false}={}){
+export function matchCsvRows(state,card,rows,{automatic=false,statementMonth}={}){
  const imports=state.csvImports||{},imported=new Set(Object.values(imports)),reserved=new Set(),result=new Map();
  for(const row of rows){
   if(row.error||!imports[row.key])continue;
   const id=imports[row.key];
   reserved.add(id);result.set(row.key,{id,registered:true});
  }
+ const remaining=new Map();
+ if(automatic)for(const row of rows){
+  if(!row.error&&!result.has(row.key))remaining.set(row.canonical,(remaining.get(row.canonical)||0)+1);
+ }
  for(const row of rows){
   if(row.error||result.has(row.key))continue;
   const eligible=csvCandidates(state,card,row).filter(e=>!reserved.has(e.id)&&merchantKey(e.merchant||e.memo)===merchantKey(row.merchant));
-  const pending=automatic?eligible.filter(e=>imported.has(e.id)&&e.csvBilling?.status==='pending'&&!row.billingDeferred&&row.paymentMonth):[];
+  const pending=eligible.filter(e=>imported.has(e.id)&&e.csvBilling?.status==='pending');
   const manual=eligible.filter(e=>!imported.has(e.id));
-  const entry=automatic?(pending.length===1&&!manual.length?pending[0]:!pending.length?manual[0]:null):eligible.find(e=>imported.has(e.id))||eligible[0];
+  const count=remaining.get(row.canonical)||0;
+  // When a payment-method label changes, pair an entire identical group in
+  // occurrence order. An incomplete group needs a choice to preserve which
+  // entry's classification and advance information belongs to the bill.
+  const resolves=pending.length>0&&pending.length<=count&&!manual.length&&
+   pending.every(entry=>canConfirmPending(entry,row,statementMonth));
+  const entry=automatic?(resolves?pending[0]:!pending.length?manual[0]:null):eligible.find(e=>imported.has(e.id))||eligible[0];
+  if(automatic)remaining.set(row.canonical,count-1);
   if(entry){reserved.add(entry.id);result.set(row.key,{id:entry.id,registered:imported.has(entry.id),updateBilling:pending.includes(entry)});}
  }
  return result;
@@ -145,7 +161,7 @@ export function automaticCategory(state,merchant){
 
 export function planCsvImport(state,card,rows,statementMonth){
  const eligibleRows=rows.filter(row=>row.billingDeferred||!row.billingMonthNumber||row.billingMonthNumber===Number(statementMonth.slice(5)));
- const matches=matchCsvRows(state,card,eligibleRows,{automatic:true});
+ const matches=matchCsvRows(state,card,eligibleRows,{automatic:true,statementMonth});
  const entries=new Map(state.entries.map(e=>[e.id,e]));
  const usedEntries=new Set([...matches.values()].map(m=>m.id));
  const importedIds=new Set(Object.values(state.csvImports||{}));
@@ -159,7 +175,7 @@ export function planCsvImport(state,card,rows,statementMonth){
   if(match){
    excluded++;
    const entry=entries.get(match.id);
-   if(entry&&!entry.void&&(!match.registered||(entry.csvBilling?.status==='pending'&&!row.billingDeferred&&row.paymentMonth)||(!row.billingDeferred&&match.updateBilling))){
+   if(entry&&!entry.void&&(!match.registered||canConfirmPending(entry,row,statementMonth))){
     updates.push({...row,action:'match',entryId:match.id,autoMatch:true});
    }
    continue;
@@ -169,7 +185,9 @@ export function planCsvImport(state,card,rows,statementMonth){
   const exactPlans=plans.filter(p=>merchantKey(p.name)===merchantKey(row.merchant));
   const automaticPlan=!candidates.length&&exactPlans.length===1?exactPlans[0]:null;
   if(automaticPlan)usedPlans.add(automaticPlan.id);
-  newRows.push({row,candidates:candidates.filter(e=>!importedIds.has(e.id)),alreadyImported:candidates.some(e=>importedIds.has(e.id)),plans,
+  const pendingCandidates=candidates.filter(e=>importedIds.has(e.id)&&
+   merchantKey(e.merchant||e.memo)===merchantKey(row.merchant)&&canConfirmPending(e,row,statementMonth));
+  newRows.push({row,candidates:candidates.filter(e=>!importedIds.has(e.id)),pendingCandidates,plans,
    requiresReview:!automaticPlan&&(candidates.length>0||plans.length>0),automaticPlan,suggestion:automaticCategory(state,row.merchant)});
  }
  return {newRows,updates,ignored,excluded};

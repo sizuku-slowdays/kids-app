@@ -273,3 +273,8 @@ home-worker の既存 daily-kanji API・D1 を使用。スキーマ変更なし�
 
 ### 2026-12-13：楽天カードの表示名
 既存の内部カードIDを維持し、家計簿と家計カレンダーの表示に新名称を適用。DBスキーマ変更なし。
+
+
+## 2026-12-13 HOME家計簿 STEP 01 楽天CSV
+
+対象は既存の `home-worker`（`feat/home-auth-foundation`）。CSVの画面と照合を更新。DB、マイグレーション、Workerのバインディング変更なし。

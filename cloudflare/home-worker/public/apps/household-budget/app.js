@@ -1,4 +1,4 @@
-import {decodeCardCsv,parseRakutenCsv,fingerprint,merchantKey,detectStatementMonth,planCsvImport,rakutenFileCard,rakutenCardNames} from './card-csv.js?v=20261213-card-names';
+import {decodeCardCsv,parseRakutenCsv,fingerprint,merchantKey,detectStatementMonth,planCsvImport,rakutenFileCard,rakutenCardNames} from './card-csv.js?v=20261213-step01';
 import {dailySpending} from './daily-spending.js';
 
 const $=id=>document.getElementById(id),root=$('app'),dialog=$('dialog');
@@ -1377,6 +1377,8 @@ function csvImportForm(){
     action=select(exception,'この明細の扱い',[
      ['','選択してください'],
      ...item.candidates.map(e=>['match:'+e.id,'既存明細に対応付け：'+(e.merchant||e.memo||e.date)]),
+     ...item.pendingCandidates.map(e=>['pending:'+e.id,
+      '請求月未確定の明細に対応付け：'+[e.merchant||e.memo||e.date,e.splits[0]?.category,e.splits[0]?.person,e.counterparty].filter(Boolean).join(' ／ ')]),
      ...item.plans.map(p=>['plan:'+p.id,'固定費に対応付け：'+p.name]),
      ['add','別の利用として取り込む'],['skip','今回は取り込まない'],
     ]);
@@ -1386,11 +1388,12 @@ function csvImportForm(){
    const selectAction=()=>action?action.value:automaticPlan?'plan:'+automaticPlan.id:'add';
    const refreshLine=()=>{
     const selected=selectAction();
+    const isMatch=selected.startsWith('match:')||selected.startsWith('pending:');
     const editable=selected==='add'||selected.startsWith('plan:');
     more.hidden=!editable;
     for(const input of more.querySelectorAll('input,select'))input.disabled=!editable||input===counterparty&&!advance.checked;
     const path=picker.read();
-    classification.textContent=(selected.startsWith('match:')?'既存明細に対応付け':selected==='skip'?'今回は除外':[
+    classification.textContent=(isMatch?'既存明細に対応付け':selected==='skip'?'今回は除外':[
      path.category?[path.category,path.middle].filter(Boolean).join(' › '):'未分類',person.value,advance?.checked?'立替':'',
     ].filter(Boolean).join(' ／ '))+(record.billingDeferred?' ／ 請求月未確定':'');
    };
@@ -1416,22 +1419,25 @@ function csvImportForm(){
     const value=choice.selectAction();
     if(!value){unresolved++;continue;}
     if(value==='skip'){skipped++;continue;}
-    const [action,id]=value.split(/:(.*)/s);
-    if(id&&linked.has(value)){duplicate++;continue;}
-    if(id)linked.add(value);
+    const [kind,id]=value.split(/:(.*)/s);
+    const action=kind==='pending'?'match':kind;
+    const link=action+':'+id;
+    if(id&&linked.has(link)){duplicate++;continue;}
+    if(id)linked.add(link);
     if(action==='match')matched++;
     else {added++;total+=choice.record.signedAmount;}
     next.push({...choice.record,...(action==='match'?{}:choice.fields()),action,
-     ...(action==='match'?{entryId:id}:action==='plan'?{planId:id}:{}),separate:action==='add'&&choice.requiresReview});
+     ...(action==='match'?{entryId:id,...(kind==='pending'?{autoMatch:true}:{})}:action==='plan'?{planId:id}:{}),separate:action==='add'&&choice.requiresReview});
    }
    importRows=[...result.updates,...next];
+   const allRegistered=result.excluded===keyed.length&&!importRows.length;
    count.textContent=card.name+' ／ 請求月 '+month+' ／ 新規 '+added+'件・'+yen(total)+' ／ 登録済み除外 '+result.excluded+'件'
     +((result.updates.length+matched)?' ／ 既存明細の更新 '+(result.updates.length+matched)+'件':'')
     +(result.ignored.length?' ／ 対象外・要確認 '+result.ignored.length+'件':'')
     +(skipped?' ／ 今回除外 '+skipped+'件':'')
     +(unresolved?' ／ 確認が必要 '+unresolved+'件':'')
     +(duplicate?' ／ 同じ明細・固定費が複数行で選択されています':'')
-    +(!importRows.length&&!unresolved&&!duplicate?' ／ 追加の取り込みはありません':'');
+    +(allRegistered?' ／ すべて登録済みです':!importRows.length&&!unresolved&&!duplicate?' ／ 追加の取り込みはありません':'');
    updateSubmit(!!importRows.length&&!unresolved&&!duplicate,added===0&&importRows.length>0);
   }
   refreshPayload=update;

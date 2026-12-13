@@ -296,3 +296,37 @@ test('Renamed cards display throughout forecasts and calendar without modifying 
  assert.deepEqual(state,before);
  assert.equal(run(state,'csv.import',csv([row])).entries.length,1);
 });
+
+test('A final CSV with a changed payment label reconciles multiple identical pending purchases and adds only the extra row',async()=>{
+ const row='2026/11/4,TEST STORE,1200,1回払い,12月以降';
+ const pending=await autoPreview(started(),csvHeader+[row,row].join('\n'),'enavi202611(0000).csv');
+ let s=run(started(),'csv.import',csv(pending.newRows.map(({row},i)=>({
+  ...row,category:i?'食費':'日用品',person:i?'自分':'家族共通',advance:!!i,counterparty:i?'精算相手':'',action:'add',remember:false,
+ })),{automatic:true,statementMonth:pending.month}));
+ const saved=s.entries.map(({id,splits,type,counterparty})=>({id,splits,type,counterparty}));
+ const final=row.replace('1回払い,12月以降','一括,12月');
+ const partial=await autoPreview(s,csvHeader+final);
+ assert.equal(partial.updates.length,0);
+ assert.equal(partial.newRows[0].requiresReview,true);
+ assert.deepEqual(partial.newRows[0].pendingCandidates.map(e=>e.id),saved.map(e=>e.id));
+ const picked={...partial.newRows[0].row,action:'match',autoMatch:true,entryId:saved[1].id};
+ const reviewed=run(s,'csv.import',csv([picked],{automatic:true,statementMonth:partial.month}));
+ assert.equal(reviewed.entries.length,2);
+ assert.equal(reviewed.entries.find(e=>e.id===saved[1].id).csvBilling.month,'2026-12');
+ assert.deepEqual(reviewed.journal,s.journal);
+ assert.equal((await autoPreview(reviewed,csvHeader+final)).excluded,1);
+
+ const text=csvHeader+[final,final,final].join('\n');
+ const complete=await autoPreview(s,text);
+ assert.deepEqual(complete.updates.map(e=>e.entryId),saved.map(e=>e.id));
+ assert.equal(complete.newRows.length,1);
+ s=autoImport(s,complete);
+ assert.deepEqual(s.entries.slice(0,2).map(({id,splits,type,counterparty})=>({id,splits,type,counterparty})),saved);
+ assert.equal(s.entries.length,3);
+ assert.equal(s.entries.filter(e=>e.csvBilling?.month==='2026-12').length,3);
+ assert.equal(cardBalance(s,'visa','2026-11-07'),3600);
+ assert.equal(accountBalance(s,'bank-0','2026-11-07'),100000);
+ const again=await autoPreview(s,text);
+ assert.equal(again.excluded,3);
+ assert.equal(again.updates.length+again.newRows.length,0);
+});

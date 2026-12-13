@@ -2,8 +2,8 @@ import {incomeDefaults} from "../src/budget-card-budget.js";
 import {budgetCalendarItems} from '../src/budget-calendar.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newBudget,applyBudgetCommand,budgetSummary,accountBalance,cardBalance,missingBudgetMonths} from '../src/budget-core.js';
-import {parseCsv,parseRakutenCsv,decodeCardCsv,fingerprint,suggestCategory,merchantKey,matchCsvRows,detectStatementMonth,planCsvImport} from '../public/apps/household-budget/card-csv.js';
+import {newBudget,applyBudgetCommand,budgetSummary,budgetDisplayState,accountBalance,cardBalance,missingBudgetMonths} from '../src/budget-core.js';
+import {parseCsv,parseRakutenCsv,decodeCardCsv,fingerprint,suggestCategory,merchantKey,matchCsvRows,detectStatementMonth,planCsvImport,rakutenFileCard} from '../public/apps/household-budget/card-csv.js';
 let serial=0;
 const run=(s,type,data,today='2026-11-07')=>applyBudgetCommand(s,{type,data},{today,eventId:'import-test-'+(++serial)});
 function started(){let s=newBudget();s.startDate='2026-11-01';s.accounts[0].opening=100000;s.accounts[0].openingDate=s.startDate;for(const c of s.cards)Object.assign(c,{opening:0,accountId:'bank-0',closingDay:31,paymentDay:27,monthOffset:1});return s;}
@@ -271,4 +271,28 @@ test('CSV updates available card budget exactly once and bank cash only changes 
  s=run(s,'bill.confirm',{id:planned.id,version:planned.version},'2026-12-28');
  assert.equal(accountBalance(s,'bank-0','2026-12-28'),97600);
  assert.equal(cardBalance(s,'visa','2026-12-28'),0);
+});
+
+test('Rakuten file month and card suffix are independent',()=>{
+ const text=csvHeader+'2026/11/4,テスト店,1200,1回払い,12月';
+ const rows=parseRakutenCsv(text);
+ for(const [name,id] of [['enavi202612(6325)','visa'],['enavi202612(6464).csv','pink']]){
+  assert.equal(rakutenFileCard(name),id);
+  assert.equal(detectStatementMonth(name,text,rows),'2026-12');
+ }
+ assert.equal(rakutenFileCard('enavi202612(0000).csv'),'unknown');
+ assert.equal(rakutenFileCard('renamed.csv'),null);
+});
+test('Renamed cards display throughout forecasts and calendar without modifying existing data',async()=>{
+ const row=await csvRow();
+ let state=run(started(),'csv.import',csv([row]));
+ state=run(state,'plans.generate',{month:'2026-12'});
+ const before=structuredClone(state);
+ assert.deepEqual(budgetDisplayState(state).cards.map(c=>[c.id,c.name]),[['pink','PINK6464'],['visa','VISA6325']]);
+ const summary=budgetSummary(state,'2026-11-07');
+ assert.deepEqual(summary.cards.map(c=>c.name),['PINK6464','VISA6325']);
+ assert.ok(summary.funds.rows.some(p=>p.kind==='bill'&&p.name==='VISA6325'));
+ assert.ok(budgetCalendarItems(state).some(p=>p.name==='VISA6325 引落'&&p.amount===1200));
+ assert.deepEqual(state,before);
+ assert.equal(run(state,'csv.import',csv([row])).entries.length,1);
 });

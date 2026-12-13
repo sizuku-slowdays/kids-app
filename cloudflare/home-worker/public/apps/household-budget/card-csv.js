@@ -1,3 +1,15 @@
+// Fixed labels for the two HOME card slots. Keep the stored card IDs
+// stable so historical transactions and CSV fingerprints still match.
+export const rakutenCardNames=Object.freeze({pink:'PINK6464',visa:'VISA6325'});
+export function cardDisplayName(card){
+ return Object.hasOwn(rakutenCardNames,card.id)?rakutenCardNames[card.id]:card.name;
+}
+export function rakutenFileCard(filename){
+ const suffix=String(filename).normalize('NFKC').match(/^enavi20[0-9]{2}(?:0[1-9]|1[0-2])\s*\(([0-9]{4})\)/i)?.[1];
+ if(!suffix)return null;
+ return Object.keys(rakutenCardNames).find(id=>rakutenCardNames[id].endsWith(suffix))||'unknown';
+}
+
 // Shared pure parsing and matching. Files remain in the browser.
 export function parseCsv(text){
  const rows=[];let row=[],cell='',quoted=false;

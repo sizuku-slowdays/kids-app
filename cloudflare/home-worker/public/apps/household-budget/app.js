@@ -1,4 +1,4 @@
-import {decodeCardCsv,parseRakutenCsv,fingerprint,merchantKey,detectStatementMonth,planCsvImport} from './card-csv.js?v=20261213-auto';
+import {decodeCardCsv,parseRakutenCsv,fingerprint,merchantKey,detectStatementMonth,planCsvImport,rakutenFileCard,rakutenCardNames} from './card-csv.js?v=20261213-card-names';
 import {dailySpending} from './daily-spending.js';
 
 const $=id=>document.getElementById(id),root=$('app'),dialog=$('dialog');
@@ -422,7 +422,7 @@ function cashflowHome(){
  if(!upcoming.length)recent.append(el('p','登録済みの引落予定はありません。','muted'));
  for(const item of upcoming)fundSource(recent,item);
 }
-function home(){cashflowHome();const spending=details(root,'引落月で見る収支・繰り越し');spendingMonths(spending);const extra=details(root,'日別支出・口座・今月の収支');dailyTotal(extra);const cards=el('div',undefined,'summary-grid');for(const [label,value,detail]of [['管理中の口座・現金合計',summary.assets,'開始残高を設定した口座のみ'],['カード未払金',summary.debt,'PINK・VISAの残り'],['未払金を差し引いた金額',summary.net,'口座合計とは分けて表示']]){const c=el('div',undefined,'card');c.append(el('small',label),el('p',yen(value),'amount'),el('small',detail));cards.append(c);}extra.append(cards);
+function home(){cashflowHome();const spending=details(root,'引落月で見る収支・繰り越し');spendingMonths(spending);const extra=details(root,'日別支出・口座・今月の収支');dailyTotal(extra);const cards=el('div',undefined,'summary-grid');for(const [label,value,detail]of [['管理中の口座・現金合計',summary.assets,'開始残高を設定した口座のみ'],['カード未払金',summary.debt,Object.values(rakutenCardNames).join('・')+'の残り'],['未払金を差し引いた金額',summary.net,'口座合計とは分けて表示']]){const c=el('div',undefined,'card');c.append(el('small',label),el('p',yen(value),'amount'),el('small',detail));cards.append(c);}extra.append(cards);
  const s=section('口座と、今月末までの見込み',extra);s.append(el('p','確認待ちと今月末までの入金・振替・引落予定を含めます。未割当のカード開始残高・未登録の引落は見込額に含まれません。','muted'));const grid=el('div',undefined,'cards');for(const a of summary.accounts.filter(a=>a.opening!==null)){const c=el('article',undefined,'card');c.append(el('h3',a.name),el('p',yen(a.balance),'amount'));metric(c,'入金予定',a.plannedIn);metric(c,'引落・振替予定',a.upcoming+a.plannedOut);metric(c,'予定反映後の見込',a.forecast);if(a.pendingCount)c.append(el('p','確認待ち '+a.pendingCount+'件','badge'));c.append(button('口座を見る',()=>{tab='accounts';accountId=a.id;render();}));grid.append(c);}s.append(grid);const unconfigured=summary.accounts.filter(a=>a.opening===null);if(unconfigured.length){const closed=details(s,'まだ開始していない口座（'+unconfigured.length+'件）');for(const a of unconfigured)closed.append(button(a.name+' の設定',()=>{tab='accounts';accountId=a.id;render();}));}
  const flow=section('今月の収支（利用日基準）',extra);metric(flow,'収入',summary.income);metric(flow,'支出',summary.expense);
  flow.append(button('収支の明細を見る',()=>openBudgetTab('entries')));
@@ -1310,8 +1310,10 @@ async function fixedImportForm(){
  const confirmInput=field(f,'引落元・日付・置換対象・支払済み履歴を確認しました','checkbox','',true);
  saveForm(f,'確認した固定費を引き継ぐ','fixed.import',()=>({sourceHash:preview.sourceHash,month:target.value,confirm:confirmInput.checked,rules:items.filter(x=>x.check.checked).map(x=>{const sep=x.recorded.value.indexOf(':');return {sourceId:x.r.id,payment:x.payment.value,day:Number(x.date.value),variable:x.variable.checked,replaceRuleId:x.replace.value||null,recordedKind:sep<0?null:x.recorded.value.slice(0,sep),recordedId:sep<0?null:x.recorded.value.slice(sep+1)};})}));dialog.append(f);
 }
-async function csvImportForm(card){
+async function csvImportForm(defaultCard){
+ let card=defaultCard;
  modal(card.name+' のCSV取り込み');
+ const heading=dialog.querySelector('h2');
  const form=el('form',undefined,'csv-import');
  const file=field(form,'楽天カードの利用明細CSV','file','',true);
  file.accept='.csv,text/csv';
@@ -1430,14 +1432,22 @@ async function csvImportForm(card){
   const requestId=++selection;
   keyed=[];importRows=[];refreshPayload=()=>{};overview.replaceChildren();preview.replaceChildren();monthLabel.hidden=true;statement.value='';statement.disabled=true;updateSubmit(false);
   const chosen=file.files[0];
+  card=defaultCard;
+  heading.textContent=card.name+' のCSV取り込み';
   if(!chosen)return;
   try{
    if(chosen.size>2000000)throw Error('CSVは2MB以内で選んでください');
+   const detectedCard=rakutenFileCard(chosen.name);
+   if(detectedCard==='unknown')throw Error('ファイル名のカード末尾が一致しません。PINK6464・VISA6325のCSVを選んでください');
+   const destination=detectedCard?data.cards.find(c=>c.id===detectedCard):defaultCard;
+   if(!destination)throw Error('該当するカードの設定を確認してください');
    const {text}=decodeCardCsv(await chosen.arrayBuffer());
    const rows=parseRakutenCsv(text);
    if(rows.length>500)throw Error('一度の取り込みは500行以内にしてください');
-   const resolved=await Promise.all(rows.map(async row=>({...row,key:await fingerprint(card.id,row)})));
+   const resolved=await Promise.all(rows.map(async row=>({...row,key:await fingerprint(destination.id,row)})));
    if(requestId!==selection||!form.isConnected)return;
+   card=destination;
+   heading.textContent=card.name+' のCSV取り込み';
    keyed=resolved;
    statement.value=detectStatementMonth(chosen.name,text,rows);
    monthLabel.hidden=!!statement.value;

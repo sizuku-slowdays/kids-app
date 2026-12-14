@@ -17,6 +17,7 @@ export function projectAccountMonth(state, accounts, cards, rows, holdings, toda
   const known=account.opening!==null&&account.openingDate.slice(0,7)<=month;
   const openedMidMonth=known&&account.openingDate>first;
   const entries=journal.filter(entry=>entry.target===id);
+  const lastRecorded=entries.reduce((last,entry)=>!last||entry.date>last?entry.date:last,account.openingDate);
   const posted=entries.filter(entry=>entry.date.slice(0,7)===month);
   const related=rows.filter(row=>row.from===id||row.to===id);
   const items=historical?[]:related.filter(row=>row.date.slice(0,7)===month);
@@ -74,7 +75,7 @@ export function projectAccountMonth(state, accounts, cards, rows, holdings, toda
     plan.kind==='transfer'&&(plan.from===id||plan.to===id)&&
      (!knownIds.has(plan.from)||!knownIds.has(plan.to))
    ));
-  return {id,postedChange:known?postedBalance-opening:null,opening:openedMidMonth?null:opening,
+  return {id,lastRecorded,postedChange:known?postedBalance-opening:null,opening:openedMidMonth?null:opening,
    openedMidMonth,recordedOpening:openedMidMonth?opening:null,basis,monthEnd:historical?postedBalance:balance,
    reserved,totals,items,transactions,nextDebit,deadlines,required:!historical&&basis!==null?required:null,
    incomplete:!historical&&(unresolved||unassignedCard||unavailableCash),

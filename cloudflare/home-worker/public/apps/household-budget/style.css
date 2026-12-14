@@ -369,3 +369,23 @@ dialog .csv-import .form-actions{position:static;justify-content:flex-start}
  .advance-history .cell-waived{grid-column:1/-1;text-align:left}
  .advance-figures{grid-template-columns:1fr}
 }
+
+.account-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 16px;margin-block:8px}
+.account-balances caption{text-align:start;color:var(--muted);font-size:.8rem;margin-bottom:4px}
+.account-balances .cell-forecast{text-align:end;font-variant-numeric:tabular-nums}
+.account-balances .cell-updated{white-space:nowrap;color:var(--muted);font-size:.82rem}
+.account-balances .account-value{font-variant-numeric:tabular-nums;white-space:normal}
+.account-balances .account-name{text-align:start;overflow-wrap:anywhere}
+.count-difference{margin-block:3px;font-weight:700;font-variant-numeric:tabular-nums}
+dialog form [hidden]{display:none!important}
+@media(max-width:700px){
+ .account-balances,.account-balances tbody{display:block}
+ .account-balances thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .account-balances tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px;padding-block:5px;border-bottom:1px solid var(--line)}
+ .account-balances td{display:block;width:auto;min-width:0;border:0;padding:0}
+ .account-balances .cell-title,.account-balances .cell-action{grid-column:1/-1}
+ .account-balances .cell-money,.account-balances .cell-forecast{text-align:start}
+ .account-balances .cell-money::before,.account-balances .cell-forecast::before,.account-balances .cell-updated::before{content:attr(data-label);display:block;font-size:.75rem;color:var(--muted)}
+ .account-balances button{min-height:44px}
+ .account-balances .cell-updated{white-space:normal}
+}

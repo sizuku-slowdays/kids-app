@@ -353,3 +353,19 @@ dialog .csv-import .form-actions{position:static;justify-content:flex-start}
  .transaction-toolbar label:has(input[type=search]){grid-column:1/-1;grid-row:auto}
  .transaction-summary .transaction-total{font-size:.9rem;min-height:44px}
 }
+
+@media(min-width:701px){#nav{grid-template-columns:repeat(10,minmax(0,1fr))}}
+.advance-records :is(.cell-money,.cell-received,.cell-waived,.cell-outstanding),
+.advance-history .cell-waived{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.advance-records .cell-outstanding{font-weight:700}
+.advance-figures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px}
+#app .record-actions [aria-pressed=true]{background:var(--accent-soft);border-color:var(--main);font-weight:700}
+@media(max-width:700px){
+ .advance-records :is(.cell-party,.cell-payment,.cell-received,.cell-waived,.cell-status){display:none}
+ .advance-records .cell-title{grid-column:1;grid-row:2}
+ .advance-records .cell-action{grid-column:2;grid-row:2;justify-self:end}
+ .advance-records .cell-outstanding{grid-column:1/-1;grid-row:3;text-align:left}
+ .advance-records .cell-outstanding::before,.advance-history .cell-waived::before,.advance-history .cell-payment::before{content:attr(data-label) ' ';color:var(--muted);font-weight:400}
+ .advance-history .cell-waived{grid-column:1/-1;text-align:left}
+ .advance-figures{grid-template-columns:1fr}
+}

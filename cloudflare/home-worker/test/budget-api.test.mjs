@@ -102,6 +102,25 @@ test('budget private API isolates users, atomically retries commands and keeps i
  assert.equal((await get('other')).data.incomeOutlook,undefined);
  assert.equal((await post('cashflow.incomeRules',{rules,expectedRevision:before.revision},'stale-income-rules')).status,409);
  });
+ await t.test('Advance history is owner-only and cancelling a settlement is audited and exactly-once',async()=>{
+  assert.equal((await post('entry.add',{id:'audit-advance',date,type:'advance',amount:8720,payment:'pink',category:'その他',counterparty:'Synthetic'})).status,200);
+  const prior=await get(),before=prior.summary.accounts.find(a=>a.id==='cash').balance;
+  const recorded=await post('advance.settle',{date,accountId:'cash',items:[{id:'audit-advance',received:8500,waived:220}]},'audit-advance-settled');
+  assert.equal(recorded.status,200);
+  assert.equal((await get()).summary.accounts.find(a=>a.id==='cash').balance,before+8500);
+  const body={id:'audit-advance-settled',reason:'synthetic correction'};
+  for(let i=0;i<2;i++)assert.equal((await post('advance.settlement.undo',body,'audit-advance-undone')).status,200);
+  const after=await get();
+  assert.equal(after.summary.accounts.find(a=>a.id==='cash').balance,before);
+  assert.equal(after.data.journal.filter(entry=>entry.source==='undo:audit-advance-settled').length,1);
+  const path='/advance-audit?id=audit-advance';
+  const own=await call(path);
+  assert.equal(own.status,200);
+  assert.deepEqual(own.data.map(row=>row.command_type),['entry.add','advance.settle','advance.settlement.undo']);
+  assert.equal((await call(path,'other')).status,404);
+  assert.equal((await call(path,'child')).status,403);
+  assert.equal((await call(path,'anonymous')).status,401);
+ });
  await t.test('private JSON export can replay the full command history and detect tampering',async()=>{const backup=(await call('/export')).data;assert.equal(replayBudgetAudit(backup).ok,true);const damaged=structuredClone(backup);damaged.audit[0].after_hash='wrong';assert.throws(()=>replayBudgetAudit(damaged));});
  await t.test('logout/revocation closes private routes and foreign-key integrity stays intact',async()=>{await db.prepare("UPDATE sessions SET revoked_at=? WHERE user_id='owner'").bind(now).run();assert.equal((await call('/audit')).status,401);assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results,[]);});
  }finally{await mf.dispose();}

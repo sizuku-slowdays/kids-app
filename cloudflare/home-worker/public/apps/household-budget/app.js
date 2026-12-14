@@ -1,4 +1,4 @@
-import {budgetTransactions,monthlyTransactions,filterTransactions,transactionTypes,transactionStates,monthMetrics} from './transactions.js?v=20261214-step03b';
+import {budgetTransactions,monthlyTransactions,filterTransactions,transactionTypes,transactionStates,monthMetrics,advanceRecords,advanceStates,activeAdvanceSettlements} from './transactions.js?v=20261214-step04';
 import {decodeCardCsv,parseRakutenCsv,fingerprint,merchantKey,detectStatementMonth,planCsvImport,rakutenFileCard,rakutenCardNames} from './card-csv.js?v=20261213-step01';
 import {dailySpending} from './daily-spending.js';
 
@@ -6,7 +6,7 @@ const $=id=>document.getElementById(id),root=$('app'),dialog=$('dialog');
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const pages=[
  ['home','ホーム'],['entries','収支'],['accounts','口座'],['cards','カード'],['plans','予定'],
- ['fixed','固定費'],['savings','積立'],['stats','集計'],['settings','設定'],
+ ['fixed','固定費'],['advances','立替'],['savings','積立'],['stats','集計'],['settings','設定'],
 ];
 const pageFromURL=()=>pages.find(([id])=>id===new URL(location.href).searchParams.get('tab'))?.[0]||'home';
 const yen=n=>n===null||n===undefined?'未設定':n.toLocaleString('ja-JP')+'円';
@@ -71,7 +71,7 @@ function modal(title){
  draftStart=draftValues();
  queueMicrotask(()=>{if(heading.isConnected)draftStart=draftValues();});
 }
-function closePrivate(){data=null;summary=null;expandedAccounts.clear();expandedFixedGroups.clear();cardStatementMonths.clear();entryFilters={};returnTo=null;draftStart='';root.replaceChildren();dialog.replaceChildren();if(dialog.open)dialog.close();}
+function closePrivate(){data=null;summary=null;expandedAccounts.clear();expandedFixedGroups.clear();cardStatementMonths.clear();entryFilters={};advanceFilters={status:''};returnTo=null;draftStart='';root.replaceChildren();dialog.replaceChildren();if(dialog.open)dialog.close();}
 async function request(path='',method='GET',value){const r=await fetch(api+path,{method,cache:'no-store',headers:{'Content-Type':'application/json',...(userId?{'X-Budget-User':userId}:{})},body:value===undefined?undefined:JSON.stringify(value)});let payload;try{payload=await r.json();}catch{throw Error('応答を確認できません。同じ操作を重ねず、再試行してください。');}if(r.status===401||r.status===403){closePrivate();throw Error(payload.error||'HOME本人のログインを確認してください');}if(!r.ok){const e=Error(payload.error||'操作できませんでした');e.status=r.status;throw e;}return payload;}
 const pendingKey=()=> 'budget-pending:'+userId;
 function pending(){try{return JSON.parse(sessionStorage.getItem(pendingKey())||'null')||inMemoryPending;}catch{return inMemoryPending;}}
@@ -175,7 +175,7 @@ function render(){
  }));
  const unfinished=pending();if(unfinished){const s=section('前回の操作を確認してください');s.append(el('p','通信が途切れた可能性があります。同じ操作番号で再試行するため二重には反映しません。','notice'),button('前回と同じ内容で再試行',async()=>{await send(unfinished.command.type,unfinished.command.data,unfinished.eventId,unfinished);await load();},'primary'));return;}
  if(!data.startDate&&tab==='home'){const s=section('残高管理はまだ開始していません');s.append(el('p','既存の収支を引き継いでも、口座残高へは自動反映しません。開始日の取引前残高とカード未払金を確認してから開始します。','notice'),button('開始残高を設定',startForm,'primary'),button('既存のデータを引き継ぐ',importForm));}
- if(tab==='home')home();if(tab==='entries')entriesPage();if(tab==='accounts')accountsPage();if(tab==='plans')cashPlansPage();if(tab==='fixed')fixedPage();if(tab==='cards')cardsPage();if(tab==='savings')savingsPage();if(tab==='stats')statsPage();if(tab==='settings')settingsPage();}
+ if(tab==='home')home();if(tab==='entries')entriesPage();if(tab==='accounts')accountsPage();if(tab==='plans')cashPlansPage();if(tab==='fixed')fixedPage();if(tab==='cards')cardsPage();if(tab==='advances')advancesPage();if(tab==='savings')savingsPage();if(tab==='stats')statsPage();if(tab==='settings')settingsPage();}
 function dailyTotal(host){
  const box=el('section',undefined,'card');
  const title=el('h2'), controls=el('div',undefined,'pay-buttons');
@@ -635,7 +635,13 @@ function entryForm(existing,type=existing?.type||'expense',original=null){modal(
  const paymentDetails=details(f,'立替・精算（必要なときだけ）');paymentDetails.open=['advance','recovery'].includes(type);
  const asAdvance=['expense','advance'].includes(type)?field(paymentDetails,'立替として記録する','checkbox'):null;
  if(asAdvance)asAdvance.checked=type==='advance';
- const party=asAdvance||['advance','recovery'].includes(type)?field(paymentDetails,'精算相手','text',existing?.counterparty||'',!asAdvance):null,link=type==='recovery'?select(f,'回収する立替（任意）',[['','指定しない'],...data.entries.filter(e=>e.type==='advance'&&!e.void).map(e=>[e.id,e.date+' '+e.counterparty+' '+yen(e.amount)])],existing?.linkedAdvanceId||''):null;
+ const party=asAdvance||['advance','recovery'].includes(type)?field(paymentDetails,'精算相手','text',existing?.counterparty||'',!asAdvance):null;
+ let link=null;
+ if(type==='recovery'){
+  const options=data.entries.filter(e=>e.type==='advance'&&!e.void).map(e=>[e.id,e.date+' '+e.counterparty+' '+yen(e.amount)]);
+  if(existing?.linkedAdvanceId&&!options.some(([id])=>id===existing.linkedAdvanceId))options.push([existing.linkedAdvanceId,'既存の関連付け']);
+  link=select(f,'回収する立替（任意）',[['','指定しない'],...options],existing?.linkedAdvanceId||'');
+ }
  if(asAdvance){const updateAdvance=()=>{party.required=asAdvance.checked;party.disabled=!asAdvance.checked;};asAdvance.onchange=updateAdvance;updateAdvance();}
  const advanced=details(f,'支出区分・詳しい指定');
  const spending=select(advanced,'支出区分',[['','未設定'],...spendingKinds],existing?.spendingKind||'');
@@ -692,7 +698,7 @@ function transactionDetail(record,byId){
   if(action.type==='entry'){
    const entry=data.entries.find(e=>e.id===action.id);
    const savingsBacked=(data.savingsGoalEvents||[]).some(event=>event.entryId===entry.id);
-   const settled=(data.advanceSettlements||[]).some(settlement=>settlement.items.some(item=>item.id===entry.id));
+   const settled=activeAdvanceSettlements(data).some(settlement=>settlement.items.some(item=>item.id===entry.id));
    if(!savingsBacked){
     controls.append(editEntryButton(entry));
     if(!settled)controls.append(commandButton('取り消す','entry.void',{id:entry.id,reason:'統合収支一覧から取引取消'},'danger'));
@@ -701,7 +707,6 @@ function transactionDetail(record,byId){
    if(!entry.ledgerIncluded&&!entry.balanceIncludedExternally&&data.startDate&&entry.date>=data.startDate){
     controls.append(button('残高へ反映',()=>entryApplyForm(entry)));
    }
-   if(entry.type==='advance')controls.append(button('立替を精算',advanceSettlementForm));
   }
   if(action.type==='bill'){
    const bill=data.bills.find(b=>b.id===action.id);
@@ -726,6 +731,7 @@ function transactionDetail(record,byId){
   }
   if(action.type==='adjustment')controls.append(commandButton('残高調整を取り消す','adjustment.undo',{id:action.id,reason:'統合収支一覧から調整取消'},'danger'));
  }
+ if(record.advanceId)controls.append(button('立替の詳細を開く',()=>advanceDetail(record.advanceId)));
  if(controls.childElementCount)dialog.append(controls);
  const links=record.related.map(id=>byId.get(id)).filter(Boolean);
  if(links.length){
@@ -1413,6 +1419,173 @@ function bulkEntryForm(entries){
  });
  dialog.append(f);
 }
+const advanceLabels={...advanceStates,cancelled:'取消済み'};
+let advanceFilters={status:''};
+const advanceAuditLabels={
+ 'entry.add':'取引を登録','entry.edit':'取引を修正','entry.void':'取引を取り消し',
+ 'entry.apply':'残高に反映','classification.entries':'分類・対象者を変更',
+ 'advance.settle':'精算を登録','advance.settlement.undo':'精算を取り消し',
+};
+function advancesPage(){
+ const records=advanceRecords(data);
+ const current=records.filter(record=>!record.entry.void);
+ const s=section('立替管理');
+ s.append(recordActions(button('＋ 立替を登録',()=>entryForm(null,'advance'),'primary'),
+  button('まとめて精算',advanceSettlementForm)));
+ if(!records.length){s.append(el('p','立替の履歴はまだありません。','muted'));return;}
+ const accountTotals=new Map();
+ for(const record of current){
+  if(!record.outstanding)continue;
+  const name=record.entry.counterparty||'立替相手未登録';
+  accountTotals.set(name,(accountTotals.get(name)||0)+record.outstanding);
+ }
+ if(accountTotals.size){
+  const totals=details(s,'立替相手ごとの未精算額');
+  totals.open=true;
+  const table=recordTable(totals,[['立替相手','title'],['未精算額','money']],{classes:'advance-parties'});
+  for(const [name,total] of [...accountTotals].sort((a,b)=>b[1]-a[1]))recordRow(table,[name,yen(total)]);
+ }else s.append(el('p','未精算の立替はありません。過去の履歴は一覧で確認できます。','muted'));
+ const toolbar=el('div',undefined,'record-toolbar');
+ const parties=[...new Set(records.map(record=>record.entry.counterparty).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ja'));
+ const person=select(toolbar,'立替相手',[['','すべて'],...parties,...(records.some(record=>!record.entry.counterparty)?[['$unknown','未登録']]:[])],advanceFilters.person||'');
+ const payment=select(toolbar,'支払方法',[['','すべて'],...payments(),...(records.some(record=>record.entry.payment==='legacy-unmapped')?[['legacy-unmapped','旧支払元（要確認）']]:[])],advanceFilters.payment||'');
+ const from=field(toolbar,'開始日','date',advanceFilters.from||''),to=field(toolbar,'終了日','date',advanceFilters.to||'');
+ const controls=recordActions(), list=el('div'),count=el('p',undefined,'muted');
+ count.setAttribute('role','status');
+ s.append(controls,toolbar,count,list);
+ const tabs=[['','すべて'],...Object.entries(advanceStates)].map(([status,label])=>{
+  const control=button(label,()=>{advanceFilters.status=status;draw();});
+  controls.append(control);return [status,control];
+ });
+ function draw(){
+  advanceFilters={...advanceFilters,person:person.value,payment:payment.value,from:from.value,to:to.value};
+  for(const [status,control] of tabs)control.setAttribute('aria-pressed',String(advanceFilters.status===status));
+  const filtered=records.filter(record=>{const e=record.entry;
+   return (!advanceFilters.status||record.status===advanceFilters.status)&&
+    (!person.value||(person.value==='$unknown'?!e.counterparty:e.counterparty===person.value))&&
+    (!payment.value||e.payment===payment.value)&&(!from.value||e.date>=from.value)&&(!to.value||e.date<=to.value);
+  });
+  count.textContent=filtered.length+'件';
+  list.replaceChildren();
+  if(!filtered.length){list.append(el('p','この条件に該当する立替はありません。','muted'));return;}
+  const table=recordTable(list,[['立替日','date'],['立替相手','party'],['店舗・内容','title'],['支払方法','payment'],
+   ['立替総額','money'],['回収済額','received'],['差額免除額','waived'],['未精算額','outstanding'],['精算状況','status'],['操作','action']],
+   {classes:'responsive-records advance-records'});
+  for(const record of filtered){
+   const e=record.entry,title=el('div',undefined,'record-stack');
+   title.append(el('strong',entryTitle(e)),el('small',(e.counterparty||'立替相手未登録')+'・'+advanceLabels[record.status],'txn-mobile-status'));
+   const open=button('詳細',()=>advanceDetail(e.id));
+   open.dataset.returnFocus='advance:'+e.id;open.setAttribute('aria-label',entryTitle(e)+'の立替詳細');
+   recordRow(table,[dateCell(e.date),e.counterparty||'未登録',title,payName(e.payment),yen(e.amount),yen(record.received),
+    yen(record.waived),e.void?'—':yen(record.outstanding),advanceLabels[record.status],recordActions(open)]);
+  }
+ }
+ for(const control of [person,payment,from,to])control.onchange=draw;
+ draw();
+}
+function advanceDetail(id){
+ const record=advanceRecords(data).find(item=>item.entry.id===id);
+ if(!record)throw Error('立替が見つかりません');
+ const e=record.entry, related=new Map(budgetTransactions(data,summary).map(row=>[row.id,row]));
+ modal(entryTitle(e));
+ dialog.append(el('p',e.date+' ／ '+(e.counterparty||'立替相手未登録')+' ／ '+payName(e.payment)+' ／ '+advanceLabels[record.status],'muted'));
+ const figures=el('div',undefined,'advance-figures');
+ for(const [label,value] of [['立替総額',e.amount],['回収済額',record.received],['差額免除額（実質自己負担）',record.waived],['未精算額',e.void?null:record.outstanding]]){
+  metric(figures,label,value,{display:value===null?'—':yen(value)});
+ }
+ dialog.append(figures);
+ const original=related.get('entry:'+id);
+ const actions=recordActions();
+ if(original)actions.append(button('元の取引を見る',()=>transactionDetail(original,related)));
+ if(!e.void&&record.outstanding>0)actions.append(button('回収・免除を登録',()=>singleAdvanceForm(record),'primary'));
+ dialog.append(actions,el('h3','精算履歴'));
+ const history=recordTable(dialog,[['日付','date'],['内容','title'],['回収額','money'],['免除額','waived'],['入金先','payment'],['操作','action']],
+  {classes:'responsive-records advance-history'});
+ recordRow(history,[dateCell(e.date),'立替を登録（'+yen(e.amount)+'）','—','—','—']);
+ const timeline=[];
+ for(const event of record.events){
+  const cancelled=event.cancelled?'（取消済み）':'';
+  timeline.push({date:event.date,show:()=>{
+   const row=related.get(event.transactionId), links=recordActions();
+   if(row)links.append(button('収支の記録',()=>transactionDetail(row,related)));
+   if(event.received&&event.ledgerIncluded&&data.accounts.some(account=>account.id===event.accountId)){
+    links.append(button('口座の入金履歴',()=>openAdvanceAccount(event.accountId,event.date)));
+   }
+   if(event.cancellable)links.append(button('精算を取り消す',()=>reverseAdvanceForm(record,event),'danger'));
+   else if(!event.cancelled&&event.batchSize)links.append(el('small','対応する入金仕訳が確認できないため取消不可'));
+   recordRow(history,[dateCell(event.date),(event.received&&event.waived?'回収と差額免除':event.received?'回収':'差額免除')+cancelled,
+    event.received?yen(event.received):'—',event.waived?yen(event.waived):'—',event.received?(event.accountId?payName(event.accountId):'記録なし'):'—',links]);
+  }});
+  if(event.reversal)timeline.push({date:event.reversal.date,show:()=>recordRow(history,[dateCell(event.reversal.date),'精算・回収の取消'+(event.reversal.reason?' ／ '+event.reversal.reason:''),'—','—','—'])});
+ }
+ if(record.completed&&!e.void)timeline.push({date:record.completed,show:()=>recordRow(history,[dateCell(record.completed),'精算完了','—','—','—'])});
+ timeline.sort((a,b)=>a.date.localeCompare(b.date)).forEach(item=>item.show());
+ const audit=details(dialog,'変更・取消の監査履歴');
+ const auditList=el('div');audit.append(auditList);
+ audit.ontoggle=async()=>{
+  if(!audit.open||auditList.childElementCount)return;
+  auditList.append(el('p','確認しています…','muted'));
+  try{
+   const entries=await request('/advance-audit?'+new URLSearchParams({id}));
+   if(!audit.isConnected)return;
+   auditList.replaceChildren();
+   if(!entries.length)auditList.append(el('p','この立替に結び付く操作の記録はありません。','muted'));
+   for(const op of entries){
+    const recorded=new Date(op.created_at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'});
+    row(auditList,advanceAuditLabels[op.command_type]||op.command_type,'版 '+op.after_revision,recorded);
+   }
+  }catch(err){if(audit.isConnected){auditList.replaceChildren();error(err);}}
+ };
+ if(record.events.some(event=>!event.batchSize&&!event.cancelled)){
+  dialog.append(el('p','旧方式の回収は「収支の記録」から編集・取消できます。残高への反映状況は元の記録に従います。','muted'));
+ }
+}
+async function openAdvanceAccount(account,date){
+ if(!canLeaveDialog())return;
+ dialog.close();returnTo=null;
+ accountViewMonth=date.slice(0,7);expandedAccounts.add(account);
+ await openBudgetTab('accounts',{account});
+}
+function singleAdvanceForm(record){
+ const e=record.entry;
+ modal('立替の回収・差額免除');
+ const form=el('form'),grid=el('div',undefined,'form-grid');
+ form.append(grid);
+ const date=field(grid,'受取・免除日','date',today,true);
+ date.min=e.date;date.max=today;
+ const received=field(grid,'回収額（円）','number','0',true);
+ received.min=0;received.max=record.outstanding;
+ const waived=field(grid,'差額免除額（円）','number','0',true);
+ waived.min=0;waived.max=record.outstanding;
+ const account=select(grid,'入金先',[['','選択してください'],...data.accounts.filter(a=>a.opening!==null).map(a=>[a.id,a.name])]);
+ const result=el('p',undefined,'muted');
+ function update(){
+  const cash=Number(received.value||0),remaining=record.outstanding-cash-Number(waived.value||0);
+  account.disabled=cash===0;account.required=cash>0;
+  result.textContent='登録後の未精算額 '+(remaining<0?'入力額を確認':yen(remaining));
+ }
+ received.oninput=waived.oninput=update;
+ const choices=recordActions(button('全額回収',()=>{received.value=record.outstanding;waived.value=0;update();}),
+  button('回収後の残額を免除',()=>{waived.value=Math.max(0,record.outstanding-Number(received.value||0));update();}));
+ form.prepend(el('p','未精算 '+yen(record.outstanding)),choices);
+ form.append(result);update();
+ saveForm(form,'精算を登録','advance.settle',()=>{
+  const cash=amount(received),waiver=amount(waived);
+  if(!cash&&!waiver||cash+waiver>record.outstanding)throw Error('回収・免除の合計を未精算額の範囲で入力してください');
+  return {date:date.value,accountId:account.value,items:[{id:e.id,received:cash,waived:waiver}]};
+ },null,()=>advanceDetail(e.id));
+ dialog.append(form);
+}
+function reverseAdvanceForm(record,event){
+ modal('立替精算を取り消す');
+ const form=el('form');
+ form.append(el('p','回収で反映した入金を反対仕訳で取り消し、免除した金額を未精算に戻します。','notice'));
+ if(event.batchSize>1)form.append(el('p','この精算は '+event.batchSize+'件をまとめて記録しています。同じ回に登録した精算をすべて取り消します。','notice'));
+ form.append(el('p','内容を修正する場合は、取消後に正しい金額・日付・入金先で登録してください。','muted'));
+ const reason=field(form,'取消理由','text','',true);reason.maxLength=500;
+ saveForm(form,'精算の取消を確定','advance.settlement.undo',()=>({id:event.id,reason:reason.value}),null,()=>advanceDetail(record.entry.id));
+ dialog.append(form);
+}
 function advanceSettlementForm(){
  modal('立替の精算');
  const f=el('form'),date=field(f,'精算日','date',today,true),account=select(f,'返金の入金先',data.accounts.filter(a=>a.opening!==null).map(a=>[a.id,a.name]));
@@ -1636,7 +1809,7 @@ function settingsPage(){calendarSettings();const s=section('利用開始・保�
  });
  categories.append(cf);
  classificationSettingsPage();
- const audit=section('変更履歴');audit.append(button('最近の操作を確認',async()=>{const rows=await request('/audit');modal('変更履歴');for(const op of rows)row(dialog,op.created_at,({'entry.add':'取引の登録','entry.edit':'取引の編集','entry.void':'取引の取消','transfer':'口座振替','transfer.undo':'振替の取消','start':'開始残高の設定','account.adjust':'残高調整','plans.confirm':'固定費の引落確認','payments.confirm':'引落の一括確認','bill.confirm':'カード引落確認','bill.estimate':'カード利用額の登録','bill.reconcile':'カード利用額と明細の照合','cashflow.funds':'生活費・確保額の設定','bill.undo':'カード引落取消','plan.undo':'固定費引落取消','rule.save':'固定費の設定','plans.generate':'毎月の予定作成','plan.add':'単発の引落予定を登録','import':'旧データの取り込み','csv.import':'カードCSVの取り込み','classification.migrate':'カテゴリ体系の移行','classification.entries':'明細の一括分類','classification.people':'対象者の変更','classification.merchant':'自動分類ルールの変更','advance.settle':'立替精算','savings.allocate':'目的別積立','csv.billing.assign':'カード利用の請求月確認','fixed.import':'旧固定費の引き継ぎ'}[op.command_type]||'設定の更新'),'版 '+op.before_revision+' → '+op.after_revision);}));}
+ const audit=section('変更履歴');audit.append(button('最近の操作を確認',async()=>{const rows=await request('/audit');modal('変更履歴');for(const op of rows)row(dialog,op.created_at,({'entry.add':'取引の登録','entry.edit':'取引の編集','entry.void':'取引の取消','transfer':'口座振替','transfer.undo':'振替の取消','start':'開始残高の設定','account.adjust':'残高調整','plans.confirm':'固定費の引落確認','payments.confirm':'引落の一括確認','bill.confirm':'カード引落確認','bill.estimate':'カード利用額の登録','bill.reconcile':'カード利用額と明細の照合','cashflow.funds':'生活費・確保額の設定','bill.undo':'カード引落取消','plan.undo':'固定費引落取消','rule.save':'固定費の設定','plans.generate':'毎月の予定作成','plan.add':'単発の引落予定を登録','import':'旧データの取り込み','csv.import':'カードCSVの取り込み','classification.migrate':'カテゴリ体系の移行','classification.entries':'明細の一括分類','classification.people':'対象者の変更','classification.merchant':'自動分類ルールの変更','advance.settle':'立替精算','advance.settlement.undo':'立替精算の取消','savings.allocate':'目的別積立','csv.billing.assign':'カード利用の請求月確認','fixed.import':'旧固定費の引き継ぎ'}[op.command_type]||'設定の更新'),'版 '+op.before_revision+' → '+op.after_revision);}));}
 $('quick-add').onclick=()=>{if(data)entryForm();};
 let checking=false;async function checkSession(){if(checking||!userId)return;checking=true;try{const fresh=await request();if(fresh.userId!==userId){closePrivate();userId='';inMemoryPending=null;await load();}}catch(e){error(e);}finally{checking=false;}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkSession();});globalThis.addEventListener('pageshow',()=>checkSession());

@@ -1,3 +1,4 @@
+import {advanceReferenceLookup} from '../public/apps/household-budget/transactions.js';
 import {budgetClassificationPreview} from './budget-classification.js';
 import {fingerprint,merchantKey} from '../public/apps/household-budget/card-csv.js';
 import {budgetCalendarStatements,budgetCalendarItem,budgetCalendarStatus,deliverBudgetCalendar} from './budget-calendar.ts';
@@ -41,6 +42,28 @@ function monthlyBenefitDefaults(env:BudgetEnv,userId:string){
  const match=/^(\d{1,12}):(\d{1,12})$/.exec(env.BUDGET_MONTHLY_BENEFIT_DEFAULTS);
  return match?{enabled:true,even:Number(match[1]),odd:Number(match[2])}:undefined;
 }
+async function advanceAudit(env:BudgetEnv,owner:string,id:string){
+ const current=await state(env,owner),data=current.data;
+ const advance=data.entries.find((entry:any)=>entry.id===id&&entry.type==='advance');
+ if(!advance)throw new BudgetError('立替が見つかりません',404);
+ const resolve=advanceReferenceLookup(data.entries);
+ const related=[id,...data.entries.filter((entry:any)=>entry.type==='recovery'&&resolve(entry.linkedAdvanceId)?.id===id)
+  .map((entry:any)=>entry.id)];
+ const settlements=(data.advanceSettlements||[]).filter((item:any)=>item.items.some((part:any)=>part.id===id))
+  .flatMap((item:any)=>[item.id,item.cancellation?.eventId].filter(Boolean));
+ const result=await env.DB.prepare(`
+  SELECT command_type,after_revision,created_at FROM budget_operations
+  WHERE owner_id=? AND (
+   (command_type IN ('entry.add','entry.edit','entry.void','entry.apply') AND json_extract(command_json,'$.data.id') IN (SELECT value FROM json_each(?)))
+   OR (command_type IN ('advance.settle','advance.settlement.undo') AND event_id IN (SELECT value FROM json_each(?)))
+   OR (command_type='classification.entries' AND EXISTS (
+    SELECT 1 FROM json_each(command_json,'$.data.items') AS item
+    WHERE json_extract(item.value,'$.id') IN (SELECT value FROM json_each(?))
+   ))
+  ) ORDER BY after_revision ASC
+ `).bind(owner,JSON.stringify(related),JSON.stringify(settlements),JSON.stringify(related)).all();
+ return result.results;
+}
 export async function budgetRoute(request:Request,env:BudgetEnv,userId:string,read:(request:Request,max?:number)=>Promise<any>){
  try{const url=new URL(request.url),path=url.pathname.slice('/api/household-budget'.length),method=request.method;
  if(method==='GET'&&path===''){const value=await state(env,userId),asOf=today(),month=url.searchParams.get('month')||asOf.slice(0,7),basis=url.searchParams.get('basis')==='settleMonth'?'settleMonth':'date';return json({...value,data:budgetDisplayState(value.data),userId,today:asOf,calendar:await budgetCalendarStatus(env,userId),automation:{scheduleEnabled:env.BUDGET_SCHEDULES_ENABLED==='1',calendarEnabled:env.BUDGET_CALENDAR_ENABLED==='1'},summary:budgetSummary(value.data,asOf,month,basis,{accountMonth:url.searchParams.get('accountMonth')||undefined,defaultMonthlyBenefit:monthlyBenefitDefaults(env,userId)})});}
@@ -54,6 +77,7 @@ export async function budgetRoute(request:Request,env:BudgetEnv,userId:string,re
  if(method==='GET'&&path==='/calendar-item')return budgetCalendarItem(env,userId,url.searchParams.get('source')||'');
  if(method==='GET'&&path==='/classification-preview'){const current=await state(env,userId);return json({...budgetClassificationPreview(current.data),revision:current.revision});}
  if(method==='GET'&&path==='/export'){const value=await state(env,userId);const audit=(await env.DB.prepare('SELECT * FROM budget_operations WHERE owner_id=? ORDER BY after_revision').bind(userId).all()).results;return json({format:'budget-backup-v1',revision:value.revision,state:value.data,audit,legacyCompatible:legacyExport(value.data)});}
+ if(method==='GET'&&path==='/advance-audit')return json(await advanceAudit(env,userId,url.searchParams.get('id')||''));
  if(method==='GET'&&path==='/audit'){const rows=await env.DB.prepare('SELECT event_id,command_type,before_revision,after_revision,created_at FROM budget_operations WHERE owner_id=? ORDER BY after_revision DESC LIMIT 200').bind(userId).all();return json(rows.results);}
  if(method==='POST'&&path==='/calendar-resync'){if(request.headers.get('X-Budget-User')!==userId)throw new BudgetError('HOMEの利用者が変わりました',409);await deliverBudgetCalendar(env);return json(await budgetCalendarStatus(env,userId));}
  if(method==='POST'&&path==='/import-preview')return json(importPreview(await read(request,4000000)));

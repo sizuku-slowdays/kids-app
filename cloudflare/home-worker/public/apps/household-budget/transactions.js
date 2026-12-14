@@ -37,6 +37,65 @@ export function advanceReferenceLookup(entries){
  return id=>byId.has(id)?byId.get(id):aliases.get(id);
 }
 
+export function activeAdvanceSettlements(state){
+ return (state.advanceSettlements||[]).filter(settlement=>!settlement.cancellation);
+}
+
+export function advanceSettlementPostingMatches(state,settlement){
+ const total=settlement.items.reduce((sum,item)=>sum+item.received,0);
+ const postings=state.journal.filter(posting=>posting.source===settlement.id&&!posting.reversal);
+ if(total===0)return postings.length===0;
+ if(postings.length!==1)return false;
+ const [posting]=postings;
+ return posting.scope==='account'&&posting.target===settlement.accountId&&posting.date===settlement.date&&
+  posting.delta===total&&!state.journal.some(candidate=>candidate.reversal===posting.id);
+}
+
+export const advanceStates={unpaid:'未精算',partial:'一部精算',settled:'精算済み'};
+
+export function advanceRecords(state){
+ const resolveAdvance=advanceReferenceLookup(state.entries);
+ const eventsByEntry=new Map();
+ function append(id,event){
+  if(!eventsByEntry.has(id))eventsByEntry.set(id,[]);
+  eventsByEntry.get(id).push(event);
+ }
+ const reversalBySource=new Map();
+ for(const posting of state.journal){
+  if(posting.reversal)reversalBySource.set(posting.source.replace(/^undo:/,''),posting);
+ }
+ for(const entry of state.entries){
+  if(entry.type!=='recovery'||!entry.linkedAdvanceId)continue;
+  const advance=resolveAdvance(entry.linkedAdvanceId);
+  if(advance?.type!=='advance')continue;
+  const reversal=entry.void?reversalBySource.get('entry:'+entry.id):null;
+  append(advance.id,{id:entry.id,transactionId:'entry:'+entry.id,date:entry.date,received:entry.amount,waived:0,
+   accountId:entry.payment,cancelled:entry.void,reversal:reversal?{date:reversal.date,reason:reversal.reason}:null,
+   ledgerIncluded:entry.ledgerIncluded});
+ }
+ for(const settlement of state.advanceSettlements||[]){
+  const cancellable=!settlement.cancellation&&advanceSettlementPostingMatches(state,settlement);
+  for(const item of settlement.items){
+   append(item.id,{id:settlement.id,transactionId:(item.received?'recovery:':'waiver:')+settlement.id+':'+item.id,
+    date:settlement.date,received:item.received,waived:item.waived,accountId:settlement.accountId,
+    cancelled:!!settlement.cancellation,reversal:settlement.cancellation||null,batchSize:settlement.items.length,cancellable,
+    ledgerIncluded:!!item.received});
+  }
+ }
+ return state.entries.filter(entry=>entry.type==='advance').sort((a,b)=>b.date.localeCompare(a.date)).map(entry=>{
+  const events=(eventsByEntry.get(entry.id)||[]).sort((a,b)=>a.date.localeCompare(b.date));
+  let received=0,waived=0,completed=null;
+  for(const event of events){
+   if(event.cancelled)continue;
+   received+=event.received;waived+=event.waived;
+   if(!completed&&received+waived>=entry.amount)completed=event.date;
+  }
+  const outstanding=Math.max(0,entry.amount-received-waived);
+  return {entry,events,received,waived,outstanding,completed,
+   status:entry.void?'cancelled':outstanding===0?'settled':received||waived?'partial':'unpaid'};
+ });
+}
+
 export function budgetTransactions(state,summary){
  const rows=[], keys=new Set();
  function add(row){
@@ -165,13 +224,17 @@ export function budgetTransactions(state,summary){
  for(const settlement of state.advanceSettlements||[]){
   for(const item of settlement.items){
    const original=entries.get(item.id),related=[transactionKey('entry',item.id)];
-   const common={date:settlement.date,dateKind:'精算日',status:'actual',advanceId:item.id,parts:original?.splits||[],
+   const cancelled=!!settlement.cancellation;
+   const common={date:settlement.date,dateKind:'精算日',status:cancelled?'cancelled':'actual',advanceId:item.id,parts:original?.splits||[],
     memo:[original?.purchase,original?.merchant,original?.memo,original?.counterparty].filter(Boolean).join(' ／ ')};
    const id=settlement.id+':'+item.id;
    if(item.received)add({...common,id:transactionKey('recovery',id),type:'recovery',name:'立替回収',
-    amount:item.received,payments:settlement.accountId?[settlement.accountId]:[],related:[...related],impact:{recovery:item.received}});
+    amount:item.received,payments:settlement.accountId?[settlement.accountId]:[],related:[...related],impact:cancelled?{}:{recovery:item.received}});
    if(item.waived)add({...common,id:transactionKey('waiver',id),type:'waiver',name:'差額免除',
-    amount:item.waived,related:[...related],impact:{expense:item.waived,waived:item.waived}});
+    amount:item.waived,related:[...related],impact:cancelled?{}:{expense:item.waived,waived:item.waived}});
+   if(cancelled)add({id:transactionKey('settlement-undo',id),type:'cancellation',status:'cancelled',
+    date:settlement.cancellation.date,dateKind:'取消日',name:'立替精算の取消',advanceId:item.id,
+    memo:settlement.cancellation.reason,related:[...related,...(item.received?[transactionKey('recovery',id)]:[]),...(item.waived?[transactionKey('waiver',id)]:[])]});
   }
  }
  const byId=new Map(rows.map(row=>[row.id,row]));

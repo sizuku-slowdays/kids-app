@@ -327,3 +327,29 @@ dialog .csv-import .form-actions{position:static;justify-content:flex-start}
 }
 .budget-result .metric{align-items:center;flex-wrap:wrap}
 .budget-result .value-detail{min-height:44px;color:#71364e;background:var(--accent-soft);font-size:1rem}
+
+.transaction-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+.transaction-total{padding:5px 8px;font-size:1rem;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.transaction-total small{display:block;text-align:left;font-weight:500}
+.transaction-headline>p{margin:4px 0 7px}
+.transaction-toolbar{margin:8px 0 0}
+.transaction-count{margin:5px 0;color:var(--muted);font-size:.86rem}
+.transaction-filters{gap:5px 10px}
+.transaction-filters label{min-width:0}
+.transaction-memo{white-space:pre-wrap;overflow-wrap:anywhere}
+.transaction-amounts{max-width:36rem}
+.txn-mobile-status{display:none}
+.txn-cancelled .cell-money,.txn-cancelled .cell-status{color:var(--muted)}
+@media(max-width:700px){
+ .unified-records :is(.cell-kind,.cell-payment,.cell-category,.cell-person,.cell-status){display:none}
+ .unified-records .cell-title{grid-column:1;grid-row:2}
+ .unified-records .cell-action{grid-column:2;grid-row:2;justify-self:end}
+ .unified-records .cell-action .record-actions{margin:0}
+ .unified-records .cell-date small{display:none}
+ .txn-mobile-status{display:block}
+ .transaction-summary{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:600px){
+ .transaction-toolbar label:has(input[type=search]){grid-column:1/-1;grid-row:auto}
+ .transaction-summary .transaction-total{font-size:.9rem;min-height:44px}
+}

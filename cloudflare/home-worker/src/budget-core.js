@@ -1,3 +1,4 @@
+import {ordinaryEntryImpact,confirmedBillExpense,advanceReferenceLookup} from '../public/apps/household-budget/transactions.js';
 import {accountMonthBounds,projectAccountMonth} from './budget-account-month.js';
 import {savingsLegacy,savingsSchedule,savingsHoldings,savingsOverview,savingsGoalBalance,debtPaid} from './budget-savings.js';
 import {nextCardBudget,incomeDefaults} from './budget-card-budget.js';
@@ -27,6 +28,7 @@ export function newBudget(){return {version:1,startDate:null,accounts:['楽天�
 function checkSplit(parts,total){fail(Array.isArray(parts)&&parts.length>0&&parts.length<=50,'内訳を確認してください');let sum=0;const cleaned=parts.map(p=>{const amount=yenAmount(p.amount);fail(amount>0,'内訳は1円以上で入力してください');sum+=amount;return {amount,category:text(p.category||'その他',100),middle:text(p.middle||p.categoryMiddle||'',100),small:text(p.small||p.categorySmall||'',100),person:text(p.person||'',100),...p.originalClassification&&{originalClassification:clone(p.originalClassification)},nature:text(p.nature||p.expenseNature||'必要',100)};});fail(sum===total,'内訳の合計を取引総額と一致させてください');return cleaned;}
 function cleanEntry(raw,now){const amount=yenAmount(raw.amount);fail(amount>0,'金額は1円以上で入力してください');const type=raw.type||'expense';fail(['expense','income','advance','recovery','refund'].includes(type),'取引種別を確認してください');const date=day(raw.date);fail(date<=now,'未来の取引は予定として登録してください');const counterparty=text(raw.counterparty||'',100);if(type==='advance'||type==='recovery')fail(counterparty,'立替の相手を入力してください');return {id:id(raw.id),date,type,amount,payment:id(raw.payment),splits:checkSplit(raw.splits||[{amount,category:raw.category||'その他',middle:raw.middle,person:raw.person||''}],amount),memo:text(raw.memo||'',2000),...(raw.purchase!==undefined&&{purchase:text(raw.purchase,500)}),
  ...(raw.merchant&&{merchant:(text(raw.merchant,500),raw.merchant)}),
+ ...(raw.relatedEntryId&&{relatedEntryId:id(raw.relatedEntryId)}),
  ...(raw.spendingKind!==undefined&&{spendingKind:spendingKinds.includes(raw.spendingKind)?raw.spendingKind:''}),
  ...(raw.savingsKind!==undefined&&{savingsKind:savingsKinds.includes(raw.savingsKind)?raw.savingsKind:''}),
  counterparty,linkedAdvanceId:text(raw.linkedAdvanceId||'',120),settleMonth:(monthDate(raw.settleMonth||date.slice(0,7),1),raw.settleMonth||date.slice(0,7)),void:false,ledgerIncluded:false,legacyIds:[]};}
@@ -35,6 +37,22 @@ function undoSource(s,source,date,reason){const originals=s.journal.filter(j=>j.
 function postEntry(s,e,now){if(!e.ledgerIncluded)return;fail(s.startDate&&e.date>=s.startDate,'開始日より前の取引は残高へ反映できません');const card=s.cards.find(c=>c.id===e.payment),sign=['income','recovery','refund'].includes(e.type)?1:-1;if(card){fail(!['income','recovery'].includes(e.type),'カードの入金は返金・調整として登録してください');fail(card.opening!==null,'カードの開始時未払金を設定してください');e.dueDate=cardDue(card,e.date,s.holidays);fail(e.dueDate,'カードの締め日・支払日・引落口座を設定してください');if(e.csvBilling?.status==='pending')e.dueDate=null;else if(e.csvBilling?.status==='confirmed')e.dueDate=businessDate(monthDate(e.csvBilling.month,card.paymentDay),s.holidays);emit(s,'entry:'+e.id,e.date,'card',card.id,-sign*e.amount);}else{const a=find(s.accounts,e.payment);fail(a.opening!==null&&e.date>=a.openingDate,'この口座の開始日・開始残高を設定してください');emit(s,'entry:'+e.id,e.date,'account',a.id,sign*e.amount);} }
 function validateSavings(s,e){
  if(e.savingsKind==='カード投資積立')fail(['expense','refund'].includes(e.type)&&s.cards.some(c=>c.id===e.payment)&&e.splits.every(p=>p.category==='貯金・積立'),'カード投資積立は、カード払いの貯金・積立明細に設定してください');
+}
+function validateRelatedRefund(state,entry){
+ if(!entry.relatedEntryId)return;
+ const purchase=find(state.entries,entry.relatedEntryId);
+ const otherRefunds=state.entries.filter(e=>!e.void&&e.id!==entry.id&&e.relatedEntryId===purchase.id)
+  .reduce((sum,e)=>sum+e.amount,0);
+ fail(entry.type==='refund'&&!purchase.void&&purchase.type==='expense'&&
+  !(state.savingsGoalEvents||[]).some(event=>event.entryId===purchase.id)&&entry.payment===purchase.payment&&
+  entry.date>=purchase.date&&otherRefunds+entry.amount<=purchase.amount,'元の支出と同じ支払元で、返金可能額以内を登録してください');
+}
+function validateRefundSourceChange(state,old,next){
+ const refunds=state.entries.filter(e=>!e.void&&e.relatedEntryId===old.id);
+ if(!refunds.length)return;
+ fail(next&&!next.void&&next.type==='expense'&&next.payment===old.payment&&
+  refunds.every(refund=>refund.date>=next.date)&&refunds.reduce((sum,refund)=>sum+refund.amount,0)<=next.amount,
+  '先に元の支出に紐づく返金を確認してください');
 }
 function activeEntry(s,e,now,include){validateSavings(s,e);e.ledgerIncluded=!!include;postEntry(s,e,now);s.entries.push(e);return e;}
 function billExpected(s,b){return s.entries.filter(e=>!e.void&&e.ledgerIncluded&&e.payment===b.cardId&&e.dueDate?.slice(0,7)===b.month).reduce((a,e)=>a+(['refund','recovery','income'].includes(e.type)?-e.amount:e.amount),0)+(b.openingAllocation||0);}
@@ -234,15 +252,15 @@ export function applyBudgetCommand(original,command,context){const s=clone(origi
  a.openingDate=date;break;
  }
  case 'account.open':{fail(s.startDate,'ホームの「開始残高を設定」から先に残高管理を開始してください');fail(d.confirm===true,'この残高と開始日にチェックしてください');const a=find(s.accounts,d.id);fail(a.opening===null,'開始残高は設定済みです',409);a.openingDate=day(d.date);fail(a.openingDate>=s.startDate&&a.openingDate<=now,'開始日を確認してください');a.opening=yenAmount(d.amount,true);break;}
- case 'entry.add':{const e=cleanEntry(d,now);fail(!s.entries.some(x=>x.id===e.id),'この取引は登録済みです',409);fail(s.cards.some(c=>c.id===e.payment)||e.payment==='cash'||d.bankEntry===true&&s.accounts.some(a=>a.id===e.payment&&a.kind==='bank')||e.type!=='expense'&&s.accounts.some(a=>a.id===e.payment),'買い物の支払元は'+Object.values(rakutenCardNames).join('・')+'・現金です');activeEntry(s,e,now,!!s.startDate&&e.date>=s.startDate);s.preferences.payment=e.payment;s.preferences.payments||={};s.preferences.payments[e.type]=e.payment;s.preferences.category=e.splits[0].category;s.preferences.middle=e.splits[0].middle;s.preferences.small=e.splits[0].small;s.preferences.person=e.splits[0].person;for(const part of e.splits)if(!Object.hasOwn(s.categories.tree,part.category))s.categories.tree[part.category]={};break;}
- case 'entry.edit':{const old=find(s.entries,d.id);fail(!(s.savingsGoalEvents||[]).some(event=>event.entryId===old.id),'積立から充当した支出です');fail(!(s.cashPlans||[]).some(p=>p.postingId===old.id&&p.status==='confirmed'),'入金予定の画面から確定を取り消してください');fail(!s.plans.some(p=>p.entryId===old.id&&p.status==='confirmed'),'固定費は引落を取り消してから修正してください');fail(!old.void,'取り消し済みです',409);const next=cleanEntry({...old,...d,splits:d.splits||(old.splits.length===1?[{...old.splits[0],amount:d.amount??old.amount,category:d.category??old.splits[0].category,person:d.person??old.splits[0].person}]:old.splits)},now);validateSavings(s,next);const sameDebit=['expense','advance'].includes(old.type)&&['expense','advance'].includes(next.type);
+ case 'entry.add':{const e=cleanEntry(d,now);fail(!s.entries.some(x=>x.id===e.id),'この取引は登録済みです',409);fail(s.cards.some(c=>c.id===e.payment)||e.payment==='cash'||d.bankEntry===true&&s.accounts.some(a=>a.id===e.payment&&a.kind==='bank')||e.type!=='expense'&&s.accounts.some(a=>a.id===e.payment),'買い物の支払元は'+Object.values(rakutenCardNames).join('・')+'・現金です');validateRelatedRefund(s,e);activeEntry(s,e,now,!!s.startDate&&e.date>=s.startDate);s.preferences.payment=e.payment;s.preferences.payments||={};s.preferences.payments[e.type]=e.payment;s.preferences.category=e.splits[0].category;s.preferences.middle=e.splits[0].middle;s.preferences.small=e.splits[0].small;s.preferences.person=e.splits[0].person;for(const part of e.splits)if(!Object.hasOwn(s.categories.tree,part.category))s.categories.tree[part.category]={};break;}
+ case 'entry.edit':{const old=find(s.entries,d.id);fail(!(s.savingsGoalEvents||[]).some(event=>event.entryId===old.id),'積立から充当した支出です');fail(!(s.cashPlans||[]).some(p=>p.postingId===old.id&&p.status==='confirmed'),'入金予定の画面から確定を取り消してください');fail(!s.plans.some(p=>p.entryId===old.id&&p.status==='confirmed'),'固定費は引落を取り消してから修正してください');fail(!old.void,'取り消し済みです',409);const next=cleanEntry({...old,...d,splits:d.splits||(old.splits.length===1?[{...old.splits[0],amount:d.amount??old.amount,category:d.category??old.splits[0].category,person:d.person??old.splits[0].person}]:old.splits)},now);validateSavings(s,next);fail(!old.relatedEntryId||old.relatedEntryId===next.relatedEntryId,'返金の元取引は変更できません');validateRelatedRefund(s,next);validateRefundSourceChange(s,old,next);const sameDebit=['expense','advance'].includes(old.type)&&['expense','advance'].includes(next.type);
  const metadataAware=s.classificationVersion||Object.hasOwn(d,'purchase');
  const financialChange=!metadataAware||['date','amount','payment'].some(key=>next[key]!==old[key])||next.type!==old.type&&!sameDebit;
  if((s.advanceSettlements||[]).some(settlement=>settlement.items.some(item=>item.id===old.id)))fail(!financialChange&&next.type===old.type,'精算済みの立替は金額や支払元を変更できません');
  if(old.type==='advance'&&next.type!=='advance')fail(!s.entries.some(e=>!e.void&&e.type==='recovery'&&e.linkedAdvanceId===old.id),'回収済みの立替は種類を変更できません');
  if(old.ledgerIncluded&&financialChange)undoSource(s,'entry:'+old.id,now,'取引の編集');next.legacyIds=old.legacyIds;next.legacyPayment=old.legacyPayment;next.legacyKey=old.legacyKey;next.balanceIncludedExternally=old.balanceIncludedExternally;next.csvImported=old.csvImported;if(old.merchant)next.merchant=old.merchant;if(old.csvBilling&&next.payment===old.payment)next.csvBilling=clone(old.csvBilling);next.ledgerIncluded=old.ledgerIncluded;if(financialChange)postEntry(s,next,now);else if(Object.hasOwn(old,'dueDate'))next.dueDate=old.dueDate;if(!metadataAware&&next.csvBilling)next.dueDate=old.dueDate;s.entries[s.entries.findIndex(e=>e.id===old.id)]=next;break;}
  case 'entry.apply':{const e=find(s.entries,d.id);fail(d.confirm===true&&!e.void&&!e.ledgerIncluded&&!e.balanceIncludedExternally,'反映対象を確認してください',409);if(d.payment)e.payment=id(d.payment);e.ledgerIncluded=true;postEntry(s,e,now);break;}
- case 'entry.void':{const e=find(s.entries,d.id);fail(!(s.savingsGoalEvents||[]).some(event=>event.entryId===e.id),'積立から充当した支出です');fail(!(s.cashPlans||[]).some(p=>p.postingId===e.id&&p.status==='confirmed')||context.fromCashPlan===true,'入金予定の画面から確定を取り消してください');fail(!s.plans.some(p=>p.entryId===e.id&&p.status==='confirmed'),'固定費は口座画面から取り消してください');fail(!e.void,'すでに取り消し済みです',409);fail(!(s.advanceSettlements||[]).some(x=>x.items.some(item=>item.id===e.id)),'精算済みの立替は取り消せません');if(e.ledgerIncluded)undoSource(s,'entry:'+e.id,now,text(d.reason||'取引の取り消し',500));e.void=true;break;}
+ case 'entry.void':{const e=find(s.entries,d.id);fail(!(s.savingsGoalEvents||[]).some(event=>event.entryId===e.id),'積立から充当した支出です');fail(!(s.cashPlans||[]).some(p=>p.postingId===e.id&&p.status==='confirmed')||context.fromCashPlan===true,'入金予定の画面から確定を取り消してください');fail(!s.plans.some(p=>p.entryId===e.id&&p.status==='confirmed'),'固定費は口座画面から取り消してください');fail(!e.void,'すでに取り消し済みです',409);validateRefundSourceChange(s,e,null);fail(!(s.advanceSettlements||[]).some(x=>x.items.some(item=>item.id===e.id)),'精算済みの立替は取り消せません');if(e.ledgerIncluded)undoSource(s,'entry:'+e.id,now,text(d.reason||'取引の取り消し',500));e.void=true;break;}
  case 'transfer':{fail(s.startDate,'先に残高管理を開始してください');const from=find(s.accounts,d.from),to=find(s.accounts,d.to),amount=yenAmount(d.amount),date=day(d.date);fail(from.id!==to.id&&amount>0,'振替元・振替先・金額を確認してください');fail(from.opening!==null&&to.opening!==null&&date>=from.openingDate&&date>=to.openingDate&&date<=now,'両口座の開始日・残高を確認してください');emit(s,op,date,'account',from.id,-amount);emit(s,op,date,'account',to.id,amount);s.transfers.push({id:op,from:from.id,to:to.id,amount,date,reason:text(d.reason||'',500),void:false});break;}
  case 'transfer.undo':{const t=find(s.transfers,d.id);fail(!(s.savingsGoalEvents||[]).some(event=>event.transferId===t.id),'積立に連動した振替です');fail(!(s.cashPlans||[]).some(p=>p.postingId===t.id&&p.status==='confirmed')||context.fromCashPlan===true,'振替予定の画面から確定を取り消してください');fail(!t.void,'すでに取り消し済みです',409);undoSource(s,t.id,now,text(d.reason||'振替取消',500));t.void=true;break;}
  case 'account.adjust':{const a=find(s.accounts,d.id);fail(a.opening!==null,'開始残高を設定してください');const actual=yenAmount(d.actual,true),reason=text(d.reason||'',500);fail(reason,'残高調整の理由を入力してください');const expected=accountBalance(s,a.id,now);emit(s,op,now,'account',a.id,actual-expected,reason);s.adjustments.push({id:op,accountId:a.id,date:now,expected,actual,reason,void:false});break;}
@@ -265,7 +283,7 @@ export function applyBudgetCommand(original,command,context){const s=clone(origi
  case 'plan.edit':{const p=find(s.plans,d.id);fail(p.status==='planned','確定済みの金額は取り消してから修正してください',409);fail(p.version===d.version,'予定が更新されています',409);p.amount=yenAmount(d.amount);fail(p.amount>0,'金額を入力してください');p.manualDue=!!p.manualDue||!!d.dueDate&&d.dueDate!==p.dueDate;p.dueDate=day(d.dueDate||p.dueDate);if(p.oneOff){p.month=p.dueDate.slice(0,7);monthDate(p.month,1);}p.version++;break;}
  case 'payments.confirm':{fail(Array.isArray(d.items)&&d.items.length>0&&d.items.length<=100,'引落を選んでください');let combined=s;const unique=new Set();for(const item of d.items){fail(['plan','bill'].includes(item.kind)&&!unique.has(item.id),'引落の指定が重複しています');unique.add(item.id);combined=applyBudgetCommand(combined,{type:item.kind==='bill'?'bill.confirm':'plans.confirm',data:item.kind==='bill'?{id:item.id,version:item.version}:{items:[{id:item.id,version:item.version}]}},context);}return combined;}
  case 'plans.confirm':{fail(Array.isArray(d.items)&&d.items.length>0&&d.items.length<=100,'対象の引落を選んでください');const seen=new Set();for(const x of d.items){fail(!seen.has(x.id),'対象が重複しています');seen.add(x.id);const p=find(s.plans,x.id);fail(p.status==='planned'&&p.version===x.version,'引落は確定済み、または更新されています',409);fail(p.dueDate<=now,'未来の引落はまだ確定できません');const e=cleanEntry({id:p.oneOff?'withdrawal-'+p.id+'-'+p.version:'fixed-'+p.ruleId+'-'+p.month+'-'+p.version,date:day(d.date||p.dueDate),type:'expense',amount:p.amount,payment:p.payment,category:p.category,middle:p.middle,person:p.person,memo:p.name},now);activeEntry(s,e,now,true);p.status='confirmed';p.entryId=e.id;p.version++;}break;}
- case 'plan.undo':{const p=find(s.plans,d.id);fail(p.status==='confirmed','未確定または取り消し済みです',409);const e=find(s.entries,p.entryId);fail(!(s.savingsGoalEvents||[]).some(event=>event.entryId===e.id),'積立から充当した支出です');fail(!e.void,'関連取引を確認してください',409);undoSource(s,'entry:'+e.id,now,text(d.reason||'固定費引落取消',500));e.void=true;p.status='planned';p.version++;break;}
+ case 'plan.undo':{const p=find(s.plans,d.id);fail(p.status==='confirmed','未確定または取り消し済みです',409);const e=find(s.entries,p.entryId);fail(!(s.savingsGoalEvents||[]).some(event=>event.entryId===e.id),'積立から充当した支出です');fail(!e.void,'関連取引を確認してください',409);validateRefundSourceChange(s,e,null);undoSource(s,'entry:'+e.id,now,text(d.reason||'固定費引落取消',500));e.void=true;p.status='planned';p.version++;break;}
  case 'bill.estimate':{
   const card=find(s.cards,d.cardId),month=d.month;
   monthDate(month,1);
@@ -535,9 +553,10 @@ export function applyBudgetCommand(original,command,context){const s=clone(origi
  case 'advance.settle':{
   fail(Array.isArray(d.items)&&d.items.length>0&&new Set(d.items.map(item=>item.id)).size===d.items.length,'精算する明細を選んでください');
   const date=day(d.date);fail(date<=now,'精算日は今日以前にしてください');
+  const findAdvance=advanceReferenceLookup(s.entries);
   const items=d.items.map(item=>{
    const e=find(s.entries,item.id),received=yenAmount(item.received),waived=yenAmount(item.waived);
-   fail(!e.void&&e.type==='advance'&&e.date<=date&&received+waived>0&&received+waived<=outstandingAdvance(s,e),'返金額と免除額を確認してください');
+   fail(!e.void&&e.type==='advance'&&e.date<=date&&received+waived>0&&received+waived<=outstandingAdvance(s,e,findAdvance),'返金額と免除額を確認してください');
    return {id:e.id,received,waived};
   });
   const total=items.reduce((sum,item)=>sum+item.received,0);
@@ -583,16 +602,15 @@ export function budgetSummary(s,asOf,month=asOf.slice(0,7),basis='date',options=
   categoryBreakdown.push({category:part.category,middle:part.middle||'',person,amount,kind:kind||'未設定'});
  };
  for(const e of monthly){
-  if(['income','recovery'].includes(e.type)){if(e.type==='income'||!s.classificationVersion)income+=e.amount;continue;}
-  if(s.classificationVersion&&e.type==='advance')continue;
+  const impact=ordinaryEntryImpact(e);
+  income+=impact.income;expense+=impact.expense;
   const sign=e.type==='refund'?-1:1;
-  if(e.savingsKind){saved+=sign*e.amount;continue;}
-  expense+=sign*e.amount;
-  for(const part of e.splits)addPart(part,sign*part.amount,e.spendingKind);
+  if(e.savingsKind&&['expense','refund'].includes(e.type))saved+=sign*e.amount;
+  if(impact.expense)for(const part of e.splits)addPart(part,sign*part.amount,e.spendingKind);
  }
- for(const b of s.bills.filter(b=>b.status==='confirmed'&&b.dueDate.slice(0,7)===month&&b.adjustment&&b.adjustment.kind!=='points')){
-  const value=b.adjustment.amount*(b.adjustment.kind==='fee'?1:-1);
-  expense+=value;addPart({category:'カード調整'},value);
+ for(const b of s.bills.filter(b=>b.dueDate.slice(0,7)===month)){
+  const value=confirmedBillExpense(b);
+  if(value){expense+=value;addPart({category:'カード調整'},value);}
  }
  const savings=Object.create(null);
  for(const e of monthly.filter(e=>e.savingsKind)){
@@ -613,7 +631,8 @@ export function budgetSummary(s,asOf,month=asOf.slice(0,7),basis='date',options=
    remaining-=share;weight-=part.amount;
   }
  }
- const advances=s.entries.filter(e=>!e.void&&e.type==='advance').map(e=>({id:e.id,remaining:outstandingAdvance(s,e)}));
+ const findAdvance=advanceReferenceLookup(s.entries);
+ const advances=s.entries.filter(e=>!e.void&&e.type==='advance').map(e=>({id:e.id,remaining:outstandingAdvance(s,e,findAdvance)}));
  const daily=dailySpending(s.entries,asOf);
  const schedule=monthlyScheduleStatus(s,month);
  const generation=missingBudgetMonths(s,asOf);

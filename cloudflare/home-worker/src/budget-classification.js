@@ -1,3 +1,4 @@
+import {advanceReferenceLookup} from '../public/apps/household-budget/transactions.js';
 export const budgetCategories = {
  '食費': ['食材','おやつ','外食'], '日用品': [], '衣服': [], '美容': ['美容院','美容用品'],
  '医療・健康': ['病院','薬'], '教育': ['学校','教材','習い事'], '娯楽': ['ゲーム','レジャー','宝くじ'],
@@ -82,8 +83,8 @@ export function budgetClassificationPreview(s){
   })),
  };
 }
-export function outstandingAdvance(s,entry) {
- const legacy=s.entries.filter(e=>!e.void&&e.type==='recovery'&&e.linkedAdvanceId===entry.id).reduce((sum,e)=>sum+e.amount,0);
+export function outstandingAdvance(s,entry,findAdvance=advanceReferenceLookup(s.entries)) {
+ const legacy=s.entries.filter(e=>!e.void&&e.type==='recovery'&&findAdvance(e.linkedAdvanceId)?.id===entry.id).reduce((sum,e)=>sum+e.amount,0);
  const allocated=(s.advanceSettlements||[]).flatMap(x=>x.items).filter(x=>x.id===entry.id);
  return Math.max(0,entry.amount-legacy-allocated.reduce((sum,x)=>sum+x.received+x.waived,0));
 }

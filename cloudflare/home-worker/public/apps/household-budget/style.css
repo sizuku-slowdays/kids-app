@@ -169,20 +169,161 @@ dialog{border-radius:24px;box-shadow:0 15px 65px #47313f33}dialog::backdrop{back
 .next-card-budget details .row {font-size:.9rem}
 @media(max-width:600px){.income-budget-grid{grid-template-columns:1fr}}
 
-.csv-import [hidden]{display:none!important}
-.csv-totals{margin:.65em 0;font-weight:700;line-height:1.6}
-.csv-list{list-style:none;padding:0;margin:0 0 .8rem}
-.csv-list>li{padding:.6rem 0;border-top:1px solid var(--line);min-width:0}
-.csv-line{display:grid;grid-template-columns:6.8rem minmax(0,1fr) max-content;align-items:baseline;gap:.1rem .65rem}
-.csv-line strong:not(.csv-amount){overflow-wrap:anywhere}
-.csv-class{grid-column:2/-1;color:inherit;opacity:.8}
-.csv-amount{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.csv-import .csv-list details,.csv-import .csv-list p{margin:.25rem 0}
-.csv-import .csv-list summary{font-size:.83rem}
-.csv-import .csv-exception{padding:.45rem .6rem;margin-top:.35rem;border-inline-start:3px solid var(--line)}
-.csv-import input[type=file]{max-width:100%;min-width:0}
-@media(max-width:540px){
- .csv-line{grid-template-columns:minmax(0,1fr) max-content;gap:.1rem .5rem}
- .csv-line>small:first-child,.csv-class{grid-column:1/-1}
- .csv-import button[type=submit]{width:100%}
+/* Shared household-budget layout */
+:root {
+ --paper:#fff;
+ --ink:#392f38;
+ --accent-soft:#f5e4ed;
+ --surface:#fbf8fa;
+ color:var(--ink);
 }
+[hidden]{display:none!important}
+main{max-width:1440px;padding:12px clamp(12px,2.4vw,32px) 40px}
+.budget-shell{background:var(--paper);border:1px solid var(--line);border-radius:14px;margin-bottom:12px;min-width:0}
+.budget-shell header{padding:4px 12px;min-height:52px;border:0;border-radius:0;background:transparent;gap:6px;flex-wrap:nowrap}
+.budget-shell h1{font-size:1.2rem;margin:0;white-space:nowrap}
+.header-actions{display:flex;align-items:center;gap:6px}
+.header-actions>a,.header-actions>button{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;margin:0;padding:4px 10px;border-radius:8px}
+.header-actions>a{border:0;background:none}
+#nav{border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;box-shadow:none;margin:0;padding:4px;gap:3px}
+#nav button{min-height:38px;padding:3px 2px;border-radius:7px;font-size:.84rem;white-space:nowrap}
+#nav button::before{content:none}
+#nav button[aria-current=page]{color:#71364e;background:var(--accent-soft);box-shadow:inset 0 -2px #9c526e}
+@media(min-width:1010px){
+ .budget-shell{display:flex;align-items:center;gap:6px;padding-right:8px}
+ .budget-shell header{display:contents}
+ .budget-shell h1{padding-left:12px}
+ .header-actions{order:2}
+ #nav{flex:1;border:0;padding:6px;max-width:850px;margin-inline:auto}
+}
+section,.card,.account-overview,#app.budget-home-layout section,#app.budget-home-layout .card{
+ border-radius:12px;padding:clamp(10px,1.35vw,16px);margin:10px 0;box-shadow:none;
+}
+#app.budget-home-layout>*{margin:0}
+h2{font-size:1.05rem;margin:0 0 8px}
+h3{font-size:.96rem;margin:10px 0 5px}
+.amount{font-size:clamp(1.3rem,2.5vw,1.85rem);margin:4px 0 8px}
+.metric{margin:5px 0;gap:6px 12px}
+.metric strong,.value-detail{font-variant-numeric:tabular-nums}
+.value-state{margin-inline-start:.5em}
+.value-detail{font-weight:700;text-decoration:underline;text-underline-offset:.15em}
+small,.muted{font-size:.82rem;line-height:1.45}
+.notice,.development,.error{padding:8px 10px;border-radius:8px;font-size:.88rem;line-height:1.45}
+.row,.history .row{padding:7px 0;gap:5px 12px}
+.row p{margin:3px 0}
+.actions,.savings-actions{margin-top:8px;gap:5px}
+button{min-height:36px;border-radius:8px;padding:5px 10px;font-size:.88rem;line-height:1.4}
+summary{min-height:34px;padding:5px 0;font-size:.9rem}
+details{margin:6px 0;line-height:1.5}
+#app>details{padding:5px 10px}
+.account-overview h3{margin:10px 0 6px}
+.account-overview-grid{gap:6px}
+.account-overview-link{min-height:50px;padding:6px 9px;gap:2px;flex-direction:row;justify-content:space-between;align-items:baseline}
+.account-overview-link strong{font-size:1rem}
+.passbook-balances{padding:8px;border-radius:8px}
+.record-toolbar{display:flex;align-items:end;flex-wrap:wrap;gap:6px 12px;margin-bottom:8px}
+.record-toolbar label{margin:0}
+.record-toolbar label:has(input[type=search]){flex:1 1 190px}
+.record-toolbar label:has(input[type=checkbox]){display:flex;align-items:center;gap:6px;min-height:36px}
+.record-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:3px 0}
+.record-actions button{max-width:100%;overflow-wrap:anywhere}
+.record-stack{display:grid;gap:2px}
+.record-stack>*{margin:0}
+.budget-table{width:100%;border-collapse:collapse;font-size:.85rem;line-height:1.45;margin:4px 0}
+.budget-table caption{text-align:left;color:var(--muted);font-size:.83rem;margin-bottom:4px}
+.budget-table th,.budget-table td{padding:5px 8px;vertical-align:middle;text-align:start;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.budget-table thead th{background:var(--surface);color:#5c4454;white-space:nowrap;font-size:.82rem}
+.budget-table .cell-date{width:1%;white-space:nowrap;font-variant-numeric:tabular-nums}
+.budget-table .cell-money,.budget-table .cell-balance{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:650}
+.budget-table .cell-action{width:1%}
+.budget-table .cell-action .record-actions{min-width:max-content}
+.budget-table .cell-action button{min-height:30px;padding:3px 7px;font-size:.78rem}
+.budget-table .cell-balance small{display:block}
+.budget-table .cell-title{min-width:6em}
+.budget-table .passbook-action{display:inline-flex;justify-self:start;min-height:32px;padding:3px 5px}
+.csv-totals{margin:6px 0;font-weight:700;line-height:1.45}
+.csv-list .cell-title{width:36%}
+.csv-list .cell-category{width:42%}
+.csv-class{font-size:.84rem}
+.csv-list summary{min-height:26px;font-size:.79rem}
+.csv-list details{margin:0}
+.csv-import .csv-exception{padding:5px 7px;border-inline-start:2px solid var(--main)}
+.csv-import input[type=file]{max-width:100%;min-width:0}
+label{font-size:.84rem;margin:7px 0}
+input,select,textarea{min-height:36px;margin-top:3px;padding:5px 8px;border-radius:7px}
+input[type=checkbox]{width:18px;min-height:18px;margin:0 4px;vertical-align:middle}
+textarea{min-height:58px}
+.amount-input{font-size:1.4rem}
+.form-grid{gap:0 12px}
+.split-row{margin:5px 0;padding:8px}
+dialog{
+ width:min(820px,calc(100% - 20px));max-width:none;max-height:calc(100dvh - 24px - env(safe-area-inset-bottom));
+ border-radius:12px;padding:0 14px 10px;overflow:auto;overscroll-behavior:contain;scroll-padding-block:55px 54px;
+}
+.dialog-bar{
+ display:flex;justify-content:space-between;align-items:center;gap:8px;
+ position:sticky;top:0;z-index:2;background:var(--paper);padding:6px 0;border-bottom:1px solid var(--line);
+}
+.dialog-bar h2{margin:0;overflow-wrap:anywhere}
+.dialog-bar button{flex-shrink:0}
+.form-actions{display:flex;justify-content:flex-end;gap:6px;margin:8px 0 0}
+dialog .form-actions{position:sticky;bottom:0;background:var(--paper);border-top:1px solid var(--line);padding:5px 0;z-index:1}
+dialog .csv-import .form-actions{position:static;justify-content:flex-start}
+@media(max-width:700px){
+ #nav{grid-template-columns:repeat(5,minmax(0,1fr))}
+ #nav button,.header-actions>button,.header-actions>a{min-height:44px}
+ #nav button{font-size:.76rem}
+ .responsive-records,.responsive-records tbody{display:block}
+ .responsive-records thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .responsive-records tr{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:2px 9px;
+  padding:7px 0;border-bottom:1px solid var(--line);
+ }
+ .responsive-records td{display:block;width:auto;min-width:0;border:0;padding:0}
+ .responsive-records .cell-date{grid-column:1;grid-row:1;color:var(--muted);font-size:.8rem}
+ .responsive-records .cell-money{grid-column:2;grid-row:1}
+ .responsive-records .cell-title,.responsive-records .cell-status,.responsive-records .cell-action{grid-column:1/-1}
+ .responsive-records .cell-action .record-actions{min-width:0}
+ .responsive-records .cell-action button,.budget-table .passbook-action{min-height:44px}
+ .responsive-records .cell-payment,.responsive-records .cell-category,.responsive-records .cell-person,.responsive-records .cell-status,.responsive-records .cell-balance{grid-column:1/-1;font-size:.79rem;text-align:start}
+ .responsive-records .cell-balance::before{content:attr(data-label) ' ';font-weight:400;color:var(--muted)}
+ .responsive-records .cell-balance small{display:inline;margin-inline-start:5px}
+ .budget-table caption{display:block}
+ .csv-list .cell-title,.csv-list .cell-category{width:auto}
+}
+@media(max-width:600px){
+ main{padding:8px 8px 24px}
+ #nav{margin:0;padding:3px}
+ .budget-shell header{padding-inline:8px}
+ section,.card,.account-overview{padding:10px}
+ button,dialog .form-actions button,summary{min-height:44px}
+ input,select,textarea{font-size:16px;min-height:42px}
+ input[type=checkbox]{min-height:18px}
+ .record-toolbar label:has(input[type=search]){flex:1 0 100%}
+ .record-toolbar label:has(input[type=checkbox]){flex:1}
+ .pay-buttons{gap:4px}
+ .amount-input{font-size:1.35rem}
+ dialog{padding-inline:10px}
+ .csv-list summary{min-height:44px}
+}
+#app .form-cancel{display:none}
+@media(max-width:600px){
+ .record-toolbar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px 8px}
+ .record-toolbar input[type=month],.record-toolbar select{width:100%}
+ .record-toolbar label:has(input[type=search]){grid-column:2;grid-row:1}
+ .record-toolbar label:has(input[type=checkbox]){align-self:end;min-height:42px}
+ .entry-records .cell-payment{grid-column:1;grid-row:3}
+ .entry-records .cell-category{grid-column:2;grid-row:3;text-align:right}
+ .entry-records .cell-person{grid-column:1;grid-row:4}
+ .entry-records .cell-action{grid-column:2;grid-row:4}
+ .entry-records .cell-action .record-actions{justify-content:flex-end;margin:0}
+}
+@media(max-width:700px){
+ .responsive-records .cell-date,.responsive-records .cell-action{width:auto}
+ .responsive-records .cell-action button{white-space:nowrap}
+}
+@media(max-width:600px){
+ .entry-records tr{grid-template-columns:minmax(0,1fr) minmax(116px,auto)}
+}
+.budget-result .metric{align-items:center;flex-wrap:wrap}
+.budget-result .value-detail{min-height:44px;color:#71364e;background:var(--accent-soft);font-size:1rem}

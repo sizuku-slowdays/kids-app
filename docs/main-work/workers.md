@@ -278,3 +278,8 @@ home-worker の既存 daily-kanji API・D1 を使用。スキーマ変更なし�
 ## 2026-12-13 HOME家計簿 STEP 01 楽天CSV
 
 対象は既存の `home-worker`（`feat/home-auth-foundation`）。CSVの画面と照合を更新。DB、マイグレーション、Workerのバインディング変更なし。
+
+
+## 2026-12-14 HOME家計簿 STEP 02 共通UI
+
+反映先は `feat/home-auth-foundation` から自動ビルドされる既存の `home-worker`。変更は家計簿フロントエンドのみ。Workerのルート、DB、バインディング、マイグレーションには変更なし。

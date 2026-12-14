@@ -42,7 +42,8 @@ export function budgetTransactions(state,summary){
  function add(row){
   if(!row.date||keys.has(row.id))return;
   keys.add(row.id);
-  rows.push({payments:[],parts:[],related:[],amount:null,impact:{},...row});
+  const {payments=[],parts=[],related=[],amount=null,impact={}}=row;
+  rows.push({...row,payments,parts,related,amount,impact});
  }
  const cards=new Map(state.cards.map(card=>[card.id,card]));
  const accounts=new Map(state.accounts.map(account=>[account.id,account]));

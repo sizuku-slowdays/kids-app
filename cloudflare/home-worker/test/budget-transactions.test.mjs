@@ -103,3 +103,14 @@ test('A linked refund changes expense once, and the same purchase cannot be over
  assert.equal(monthlyTransactions(report(state),'2026-12',today).totals.expense,900);
  assert.equal(accountBalance(state,'cash',today),29100);
 });
+
+
+test('Cancellation of entries such as transfers can be listed even without category data',()=>{
+ let state=run(started(),'transfer',{from:'bank-0',to:'cash',date:'2026-12-11',amount:100});
+ state=run(state,'transfer.undo',{id:state.transfers[0].id});
+ const rows=report(state),cancelled=filter(rows,{kind:'cancellation'});
+ assert.equal(cancelled.length,1);
+ assert.deepEqual(cancelled[0].parts,[]);
+ assert.equal(cancelled[0].related.length,1);
+ assert.deepEqual(filter(rows,{category:'医療費'}),[]);
+});

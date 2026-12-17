@@ -45,7 +45,17 @@ test('budget private API isolates users, atomically retries commands and keeps i
   }
  });
  await t.test('audit failure rolls back the state and both transfer legs; retries after failure remain safe',async()=>{const before=await get(),ops=(await db.prepare("SELECT COUNT(*) n FROM budget_operations WHERE owner_id='owner'").first()).n;await db.prepare("CREATE TRIGGER synthetic_budget_failure BEFORE INSERT ON budget_operations WHEN NEW.event_id='atomic-failure-id' BEGIN SELECT RAISE(ABORT,'synthetic'); END").run();const payload={from:'bank-0',to:'cash',amount:100,date};assert.equal((await post('transfer',payload,'atomic-failure-id')).status,500);assert.deepEqual((await get()).data,before.data);assert.equal((await db.prepare("SELECT COUNT(*) n FROM budget_operations WHERE owner_id='owner'").first()).n,ops);await db.prepare('DROP TRIGGER synthetic_budget_failure').run();assert.equal((await post('transfer',payload,'atomic-failure-id')).status,200);assert.equal((await post('transfer',payload,'atomic-failure-id')).status,200);assert.equal((await get()).summary.accounts.find(a=>a.id==='cash').balance,400);await assert.rejects(()=>db.prepare("UPDATE budget_operations SET command_type='tampered'").run());});
- await t.test('monthly schedule is opt-in, idempotent and creates only plans for authorized owners',async()=>{await runBudgetSchedules({DB:{prepare(){throw Error('disabled schedule must not read DB');}}},Date.now());assert.equal((await post('rule.save',{id:'schedule-rule',name:'Synthetic monthly',amount:100,payment:'bank-0',day:1})).status,200);const before=await get();await runBudgetSchedules({DB:db,BUDGET_SCHEDULES_ENABLED:'1'},Date.parse('2026-12-01T01:00:00Z'));await runBudgetSchedules({DB:db,BUDGET_SCHEDULES_ENABLED:'1'},Date.parse('2026-12-01T02:00:00Z'));const after=await get();assert.equal(after.data.plans.filter(p=>p.ruleId==='schedule-rule'&&p.month==='2026-12').length,1);assert.deepEqual(after.data.journal,before.data.journal);assert.equal((await db.prepare("SELECT COUNT(*) n FROM budget_operations WHERE owner_id='owner' AND event_id LIKE 'auto-month:2026-12:%'").first()).n,1);});
+ await t.test('monthly schedule is opt-in, idempotent and creates only plans for authorized owners',async()=>{
+  await runBudgetSchedules({DB:{prepare(){throw Error('disabled schedule must not read DB');}}},Date.now());
+  assert.equal((await post('rule.save',{id:'schedule-rule',name:'Synthetic monthly',amount:100,payment:'bank-0',day:1})).status,200);
+  const before=await get(),target=before.today.slice(0,7),time=Date.parse(before.today+'T01:00:00Z');
+  await runBudgetSchedules({DB:db,BUDGET_SCHEDULES_ENABLED:'1'},time);
+  await runBudgetSchedules({DB:db,BUDGET_SCHEDULES_ENABLED:'1'},time+3600000);
+  const after=await get();
+  assert.equal(after.data.plans.filter(p=>p.ruleId==='schedule-rule'&&p.month===target).length,1);
+  assert.deepEqual(after.data.journal,before.data.journal);
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM budget_operations WHERE owner_id='owner' AND event_id LIKE ?").bind('auto-month:'+target+':%').first()).n,1);
+ });
  await t.test('month selection returns a private read-only forecast with a twelve-month range',async()=>{
  const before=await get(),[year,month]=before.today.slice(0,7).split('-').map(Number);
  const nextYear=String(year+1)+'-'+String(month).padStart(2,'0');
@@ -85,9 +95,10 @@ test('budget private API isolates users, atomically retries commands and keeps i
  assert.equal((await call('/command','bootstrap-admin',{eventId:'fixed-api-stale-operation',command:{type:'fixed.import',data}})).status,409);
  });
  await t.test('deferred billing assignment preserves balances, retries safely and remains in audit replay',async()=>{
- const row={date,merchant:'SYNTHETIC DEFERRED SHOP',method:'1回払い',signedAmount:75,occurrence:1,category:'その他',action:'add',paymentMonth:'12月以降'};row.key=await fingerprint('visa',{canonical:JSON.stringify([date,merchantKey(row.merchant),75,merchantKey(row.method)]),occurrence:1});
- assert.equal((await post('csv.import',{cardId:'visa',statementMonth:'2026-11',confirm:true,rows:[row]})).status,200);const before=await get(),e=before.data.entries.find(e=>e.id==='csv-'+row.key);assert.equal(e.dueDate,null);
- const body={entryId:e.id,month:'2026-12',confirm:true,expectedRevision:before.revision};assert.equal((await post('csv.billing.assign',body,'csv-assign-operation')).status,200);assert.equal((await post('csv.billing.assign',body,'csv-assign-operation')).status,200);const after=await get();assert.deepEqual(after.data.journal,before.data.journal);assert.equal(after.data.entries.find(x=>x.id===e.id).csvBilling.status,'confirmed');assert.equal((await get('other')).data.entries.length,0);
+ const current=date.slice(0,7),following=new Date(Date.UTC(Number(current.slice(0,4)),Number(current.slice(5)),1)).toISOString().slice(0,7);
+ const row={date,merchant:'SYNTHETIC DEFERRED SHOP',method:'1回払い',signedAmount:75,occurrence:1,category:'その他',action:'add',paymentMonth:Number(following.slice(5))+'月以降'};row.key=await fingerprint('visa',{canonical:JSON.stringify([date,merchantKey(row.merchant),75,merchantKey(row.method)]),occurrence:1});
+ assert.equal((await post('csv.import',{cardId:'visa',statementMonth:current,confirm:true,rows:[row]})).status,200);const before=await get(),e=before.data.entries.find(e=>e.id==='csv-'+row.key);assert.equal(e.dueDate,null);
+ const body={entryId:e.id,month:following,confirm:true,expectedRevision:before.revision};assert.equal((await post('csv.billing.assign',body,'csv-assign-operation')).status,200);assert.equal((await post('csv.billing.assign',body,'csv-assign-operation')).status,200);const after=await get();assert.deepEqual(after.data.journal,before.data.journal);assert.equal(after.data.entries.find(x=>x.id===e.id).csvBilling.status,'confirmed');assert.equal((await get('other')).data.entries.length,0);
  });
  await t.test('classification preview and migration are private, revision-checked and replayable',async()=>{
  const before=await get();

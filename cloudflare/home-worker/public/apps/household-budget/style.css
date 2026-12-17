@@ -390,6 +390,11 @@ dialog form [hidden]{display:none!important}
  .account-balances .cell-updated{white-space:normal}
 }
 
+.schedule-overdue{font-weight:700;color:#963d39}
+.schedule-month-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.schedule-month-options label{margin:0}
+.plan-matches:empty{display:none}
+
 /* Purchase list */
 @media(min-width:760px){nav{grid-template-columns:repeat(11,minmax(0,1fr))}}
 nav button:nth-child(9)::before{content:'▥'}nav button:nth-child(10)::before{content:'⚙'}nav button:nth-child(11)::before{content:'✓'}

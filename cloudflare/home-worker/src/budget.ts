@@ -111,7 +111,7 @@ export async function budgetRoute(request:Request,env:BudgetEnv,userId:string,re
  if(row.key!==await fingerprint(selection.cardId,{canonical,occurrence:row.occurrence}))throw new BudgetError('CSV明細が変わりました。確認画面を開き直してください',409);
  }
  }
- const result=await execute(env,userId,input.eventId,input.command,today());await deliverBudgetCalendar(env);return json(result);}
+ const result=await execute(env,userId,input.eventId,input.command,today());await deliverBudgetCalendar(env,{owner:userId,revision:result.revision});return json(result);}
  return json({error:'見つかりません'},404);
  }catch(error){if(error instanceof BudgetError)return json({error:error.message},error.status);throw error;}
 }

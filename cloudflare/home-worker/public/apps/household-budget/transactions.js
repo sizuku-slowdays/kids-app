@@ -285,3 +285,17 @@ export function filterTransactions(rows,filters,paymentName){
   return words.every(word=>text.includes(word));
  });
 }
+
+// Similar transactions are candidates for review, never proof of identity.
+export function planActualCandidates(state, kind, input) {
+ const {date, amount, from, to} = input;
+ const near = item => Math.abs(Date.parse(item.date) - Date.parse(date)) <= 7 * 86400000;
+ const cashLinks = new Set((state.cashPlans || []).filter(p => p.status === 'confirmed').map(p => p.postingId));
+ const fixedLinks = new Set(state.plans.filter(p => p.status === 'confirmed' || p.status === 'excluded').map(p => p.entryId));
+ const savingsLinks = new Set((state.savingsGoalEvents || []).map(event => kind === 'transfer' ? event.transferId : event.entryId));
+ if (kind === 'transfer') return state.transfers.filter(t => !t.void && t.from === from && t.to === to &&
+  t.amount === amount && near(t) && !cashLinks.has(t.id) && !savingsLinks.has(t.id));
+ return state.entries.filter(e => !e.void && e.ledgerIncluded && e.type === kind &&
+  e.payment === to && e.amount === amount && near(e) &&
+  !(e.relatedEntryId || e.savingsKind) && !cashLinks.has(e.id) && !fixedLinks.has(e.id) && !savingsLinks.has(e.id));
+}

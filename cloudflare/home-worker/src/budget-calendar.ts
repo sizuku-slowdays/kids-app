@@ -19,9 +19,20 @@ async function permitted(env: CalendarEnv, owner: string, notification=false) {
   return true;
 }
 export function budgetCalendarItems(state: any) {
-  const cash=(state.cashPlans||[]).map((p:any)=>({key:'cash:'+p.id,kind:'cash',id:p.id,name:p.name,date:p.actualDate&&p.status==='confirmed'?p.actualDate:p.date,amount:p.amount,status:p.status,version:p.version,account:p.to,description:p.kind==='income'?'入金予定':'口座間の資金移動予定'}));
-  const fixed=state.plans.filter((p:any)=>!state.cards.some((c:any)=>c.id===p.payment)).map((p:any)=>({key:'plan:'+p.id,kind:'plan',id:p.id,name:p.name,date:p.dueDate,amount:p.amount,status:p.status,version:p.version,account:p.payment,description:p.oneOff?'単発の引落予定':'固定費の引落予定'}));
-  const bills=state.bills.map((b:any)=>{const c=state.cards.find((c:any)=>c.id===b.cardId),sb=billProjection(state,b);return {key:'bill:'+b.id,kind:'bill',id:b.id,name:cardDisplayName(c)+' 引落',date:b.dueDate,amount:b.actual??Math.max(0,sb.projected),status:b.status,version:b.version,account:c.accountId,description:'カード代金の引落予定（支出は利用時に計上）'+(b.status==='planned'&&b.actual==null&&b.appEstimate?'・暫定':'')};});
+  const cash=(state.cashPlans||[]).map((p:any)=>{
+    const actual=p.reconciledActual&&p.status==='confirmed'?
+      (p.kind==='income'?state.entries:state.transfers).find((row:any)=>row.id===p.postingId):null;
+    return {key:'cash:'+p.id,kind:'cash',id:p.id,name:p.name,date:p.actualDate&&p.status==='confirmed'?p.actualDate:p.date,
+      amount:actual?.amount??p.amount,status:p.status,version:p.version,account:actual?.payment||actual?.to||p.to,
+      description:p.kind==='income'?'入金予定':'口座間の資金移動予定'};
+  });
+  const fixed=state.plans.filter((p:any)=>!state.cards.some((c:any)=>c.id===p.payment)).map((p:any)=>{
+    const actual=p.status==='confirmed'&&p.actualDate?state.entries.find((row:any)=>row.id===p.entryId):null;
+    return {key:'plan:'+p.id,kind:'plan',id:p.id,name:p.name,date:actual?.date||p.dueDate,
+      amount:actual?.amount??p.amount,status:p.status,version:p.version,account:actual?.payment||p.payment,
+      description:p.oneOff?'単発の引落予定':'固定費の引落予定'};
+  });
+  const bills=state.bills.map((b:any)=>{const c=state.cards.find((c:any)=>c.id===b.cardId),sb=billProjection(state,b);return {key:'bill:'+b.id,kind:'bill',id:b.id,name:cardDisplayName(c)+' 引落',date:b.status==='confirmed'?b.actualDate||b.dueDate:b.dueDate,amount:b.actual??Math.max(0,sb.projected),status:b.status,version:b.version,account:b.status==='confirmed'?b.actualAccountId||c.accountId:c.accountId,description:'カード代金の引落予定（支出は利用時に計上）'+(b.status==='planned'&&b.actual==null&&b.appEstimate?'・暫定':'')};});
   return [...cash,...fixed,...bills,...savingsCalendarItems(state)].filter(p=>p.status!=='cancelled'&&p.status!=='excluded').map(p=>({...p,accountName:state.accounts.find((a:any)=>a.id===p.account)?.name||'',notice:state.calendarNotice||{enabled:false,time:'09:00',daysBefore:1}}));
 }
 export async function privateBudgetCalendar(env:CalendarEnv,owner:string,path:string,params:URLSearchParams) {
@@ -101,9 +112,12 @@ export async function budgetCalendarJob(request:Request,env:CalendarEnv) {
   // Only generic metadata goes to notification storage. Financial details stay HOME private.
   return privateJSON({source_id:row.source_id,version:row.version,recipient:'home:'+row.owner_id,occurrences});
 }
-export async function deliverBudgetCalendar(env:CalendarEnv) {
+export async function deliverBudgetCalendar(env:CalendarEnv,change?:{owner:string;revision:number}) {
   if(env.BUDGET_CALENDAR_ENABLED!=='1'||!env.NOTIFICATION_SERVICE)return;
-  const rows=(await env.DB.prepare('SELECT source_id,version,job_token FROM budget_calendar_outbox WHERE synced_version<version ORDER BY version LIMIT 100').all<{source_id:string;version:number;job_token:string}>()).results;
+  const pending='SELECT source_id,version,job_token FROM budget_calendar_outbox WHERE synced_version<version';
+  const query=change?env.DB.prepare(pending+' AND owner_id=? AND version=? ORDER BY source_id LIMIT 100').bind(change.owner,change.revision):
+    env.DB.prepare(pending+' ORDER BY version LIMIT 100');
+  const rows=(await query.all<{source_id:string;version:number;job_token:string}>()).results;
   for(const row of rows){
     try{
       const r=await env.NOTIFICATION_SERVICE.fetch(new Request('https://notification.internal/internal/budget-calendar/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:row.job_token})}));

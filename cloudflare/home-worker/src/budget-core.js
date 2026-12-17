@@ -1,3 +1,4 @@
+import {purchaseCandidates,purchaseReferences,purchaseOverview} from '../public/apps/household-budget/purchase-list.js';
 import {recurringMonth,recurringAmount,incomeRuleMonth,missingIncomeRules} from './budget-recurring.js';
 import {ordinaryEntryImpact,confirmedBillExpense,advanceReferenceLookup,activeAdvanceSettlements,advanceSettlementPostingMatches,planActualCandidates} from '../public/apps/household-budget/transactions.js';
 import {accountMonthBounds,projectAccountMonth} from './budget-account-month.js';
@@ -826,6 +827,43 @@ export function applyBudgetCommand(original,command,context){const s=clone(origi
   goal.scheduleAsOf=now;history.push(event);
   break;
  }
+ case 'purchaseList.save':{
+  const list=s.purchaseList||=[],key=id(d.id||op),old=list.find(p=>p.id===key);
+  fail(!old||old.version===d.version&&old.status!=='cancelled','購入予定が更新されています',409);
+  const name=text(d.name,100),amount=d.amount==null?null:yenAmount(d.amount),date=d.date?day(d.date):null,payment=d.payment?id(d.payment):null;
+  fail(name&& (amount===null||amount>0)&&['required','wanted','hold'].includes(d.priority),'購入内容・予定金額・優先度を確認してください');
+  fail(!payment||s.cards.some(c=>c.id===payment)||s.accounts.some(a=>a.id===payment),'支払元を確認してください');
+  const next={id:key,name,amount,date,payment,priority:d.priority,status:d.purchased===true?'purchased':'planned',version:(old?.version||0)+1,link:null,reviewed:[]};
+  const candidates=purchaseCandidates(s,next);
+  if(d.link){
+   const ref=purchaseReferences(s).find(r=>r.kind===d.link.kind&&r.id===d.link.id);
+   fail(ref&&(!payment||ref.payment===payment),'照合先の支払元を確認してください');
+   fail(!list.some(p=>p.id!==key&&p.status!=='cancelled'&&p.link?.kind===ref.kind&&p.link?.id===ref.id),'この明細・予定は別の購入予定と照合済みです',409);
+   fail(ref.kind==='entry'?next.status==='purchased':next.status==='planned'&&amount===ref.amount&&date===ref.date,'購入状態・予定日・金額が照合先と一致するか確認してください');
+   next.link={kind:ref.kind,id:ref.id,payment:ref.payment,amount:ref.amount,date:ref.date};
+   next.payment=ref.payment;
+  }
+  const unresolved=candidates.filter(r=>!(next.link&&r.kind===next.link.kind&&r.id===next.link.id));
+  fail(!unresolved.length||d.reviewDuplicates===true,'重複候補を確認してから保存してください',409);
+  if(d.reviewDuplicates===true)next.reviewed=unresolved.map(r=>r.kind+':'+r.id);
+  if(old)Object.assign(old,next);else{fail(list.length<1000,'購入予定の登録上限です');list.push(next);}
+  break;
+ }
+ case 'purchaseList.import':{
+  fail(Array.isArray(d.items)&&d.items.length>0&&d.items.length<=50,'1〜50件を選んでください');
+  let result=s;
+  for(const [i,item] of d.items.entries()){
+   fail(item&&typeof item==='object'&&!Array.isArray(item),'購入予定を確認してください');
+   const candidate={name:text(item.name,100),amount:item.amount==null?null:yenAmount(item.amount),payment:item.payment?id(item.payment):null,date:item.date?day(item.date):null,priority:item.priority};
+   fail(!purchaseCandidates(result,candidate).length,'重複候補が見つかりました。個別登録で確認してください',409);
+   result=applyBudgetCommand(result,{type:'purchaseList.save',data:{...candidate,id:op+':'+i,purchased:false}},{...context});
+  }
+  return result;
+ }
+ case 'purchaseList.cancel':{
+  const item=find(s.purchaseList||[],d.id);fail(item.version===d.version&&item.status!=='cancelled','購入予定が更新されています',409);
+  item.status='cancelled';item.version++;break;
+ }
  case 'card.purchasePlan.save':{
   const plans=s.cardPurchasePlans||=[];
   const old=d.id?find(plans,d.id):null;
@@ -985,7 +1023,7 @@ export function budgetSummary(s,asOf,month=asOf.slice(0,7),basis='date',options=
   return [plan.id,{month:billMonth||null,status:bill?.status==='confirmed'?'paid':bill?.actual!=null?'billed':'used'}];
  }));
  const installments=Object.fromEntries(s.rules.filter(r=>r.term).map(rule=>[rule.id,{...installmentProgress(s,rule),outside:s.plans.filter(plan=>plan.ruleId===rule.id&&plan.status==='planned'&&!ruleCoversMonth(rule,plan.month)).map(plan=>plan.month)}]));
- const known=accounts.some(a=>a.balance!==null),cardKnown=cards.every(c=>c.balance!==null),assets=known?accounts.filter(a=>a.balance!==null).reduce((n,a)=>n+a.balance,0):null,debt=cardKnown?cards.reduce((n,c)=>n+Math.max(0,c.balance),0):null;return {cardBudget:nextCardBudget(projectedState,funds,projectedCards,savingsGoals,asOf),cashflow,funds,accountMonth,savingsGoals,spendingMonths:spendingMonthSummary(s,funds,asOf,options.defaultMonthlyBenefit),generation,installments,cardCharges,daily,accounts,cashBalance,cards,income,expense,category,people,categoryBreakdown,saved,savings,waived,advanceReceived,advances,assets,debt,net:assets===null||debt===null?null:assets-debt,unreconciled:cards.flatMap(c=>c.bills.filter(b=>b.status==='confirmed'&&b.reconciliation!==0)),basis,month,schedule};
+ const known=accounts.some(a=>a.balance!==null),cardKnown=cards.every(c=>c.balance!==null),assets=known?accounts.filter(a=>a.balance!==null).reduce((n,a)=>n+a.balance,0):null,debt=cardKnown?cards.reduce((n,c)=>n+Math.max(0,c.balance),0):null;const cardBudget=nextCardBudget(projectedState,funds,projectedCards,savingsGoals,asOf);return {cardBudget,purchaseList:purchaseOverview(s,asOf,cardBudget,funds,cardDue),cashflow,funds,accountMonth,savingsGoals,spendingMonths:spendingMonthSummary(s,funds,asOf,options.defaultMonthlyBenefit),generation,installments,cardCharges,daily,accounts,cashBalance,cards,income,expense,category,people,categoryBreakdown,saved,savings,waived,advanceReceived,advances,assets,debt,net:assets===null||debt===null?null:assets-debt,unreconciled:cards.flatMap(c=>c.bills.filter(b=>b.status==='confirmed'&&b.reconciliation!==0)),basis,month,schedule};
 }
 export function legacyExport(s){const raw=s.legacy?.data?.entries?s.legacy.data:s.legacy||{version:6},entries=[];for(const e of s.entries.filter(e=>!e.void)){e.splits.forEach((p,i)=>entries.push({id:e.legacyIds?.[i]||e.id+':'+i,date:e.date,type:e.type,amount:p.amount,payment:s.cards.find(c=>c.id===e.payment)?.name||s.accounts.find(a=>a.id===e.payment)?.name||e.legacyPayment,category:p.category,categoryMiddle:p.middle,categorySmall:p.small,person:p.person,expenseNature:p.nature,memo:e.memo,settleMonth:e.settleMonth,counterparty:e.counterparty,linkedAdvanceId:e.linkedAdvanceId,...(e.splits.length>1?{receiptId:e.legacyKey?.replace(/^receipt:/,'')||e.id,receiptTotal:e.amount,splitIndex:i,splitCount:e.splits.length}:{})}));}const deletedIds=[...(raw.deletedIds||[]),...s.entries.filter(e=>e.void).flatMap(e=>e.legacyIds?.length?e.legacyIds:e.splits.map((_,i)=>e.id+':'+i)).map(id=>({id}))];const outputIds=new Set(entries.map(e=>e.id));for(const e of s.entries)for(const key of e.legacyIds||[])if(!outputIds.has(key))deletedIds.push({id:key});const represented=new Set(s.entries.flatMap(e=>e.legacyIds||[]));entries.push(...clone((raw.entries||[]).filter(e=>!represented.has(e.id))));return {...clone(raw),entries,deletedIds,categories:clone(s.categories),migrationIssues:clone(s.importIssues),preservedOriginal:clone(s.legacy)};}
 

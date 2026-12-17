@@ -59,10 +59,12 @@ test('budget private API isolates users, atomically retries commands and keeps i
  await t.test('month selection returns a private read-only forecast with a twelve-month range',async()=>{
  const before=await get(),[year,month]=before.today.slice(0,7).split('-').map(Number);
  const nextYear=String(year+1)+'-'+String(month).padStart(2,'0');
- const response=await call('?accountMonth='+nextYear);
+ const response=await call('?accountMonth='+nextYear+'&funding=1');
  assert.equal(response.status,200);
  assert.equal(response.data.summary.accountMonth.selected,nextYear);
  assert.equal(response.data.summary.accountMonth.max,nextYear);
+ assert.equal(response.data.summary.accountMonth.funding.selected,nextYear);
+ assert.ok(Array.isArray(response.data.summary.accountMonth.funding.reviews));
  assert.equal(response.data.summary.accountMonth.accounts.length,before.summary.accounts.length);
  assert.equal(response.data.revision,before.revision);
  assert.deepEqual(response.data.data,before.data);

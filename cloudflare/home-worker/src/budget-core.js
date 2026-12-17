@@ -1,6 +1,7 @@
 import {purchaseCandidates,purchaseReferences,purchaseOverview} from '../public/apps/household-budget/purchase-list.js';
 import {recurringMonth,recurringAmount,incomeRuleMonth,missingIncomeRules} from './budget-recurring.js';
 import {ordinaryEntryImpact,confirmedBillExpense,advanceReferenceLookup,activeAdvanceSettlements,advanceSettlementPostingMatches,planActualCandidates} from '../public/apps/household-budget/transactions.js';
+import {fundingView} from './budget-funding.js';
 import {accountMonthBounds,projectAccountMonth} from './budget-account-month.js';
 import {savingsLegacy,savingsSchedule,savingsHoldings,savingsOverview,savingsGoalBalance,debtPaid} from './budget-savings.js';
 import {nextCardBudget,incomeDefaults} from './budget-card-budget.js';
@@ -1011,9 +1012,15 @@ export function budgetSummary(s,asOf,month=asOf.slice(0,7),basis='date',options=
   const outlook=selected>shiftBillingMonth(current,1)?forecastSchedules(s,asOf,selected):projectedState;
   const outlookCards=outlook===projectedState?projectedCards:cards.map(card=>({...card,
    bills:outlook.bills.filter(bill=>bill.cardId===card.id).map(bill=>billProjection(outlook,bill))}));
-  const rows=outlook===projectedState&&selected<=funds.horizon?funds.rows:
-   forecastFunds({...s,cashPlans:outlook.cashPlans},accounts,outlookCards,asOf,unconfigured,outlook.plans,savingsGoals,selected).rows;
-  accountMonth={selected,...bounds,accounts:projectAccountMonth(s,accounts,outlookCards,rows,savingsGoals.holdings,asOf,selected)};
+  const outlookState={...s,cashPlans:outlook.cashPlans};
+  const outlookFunds=outlook===projectedState&&selected<=funds.horizon?funds:
+   forecastFunds(outlookState,accounts,outlookCards,asOf,unconfigured,outlook.plans,savingsGoals,selected);
+  const monthAccounts=projectAccountMonth(outlookState,accounts,outlookCards,outlookFunds.rows,savingsGoals.holdings,asOf,selected);
+  accountMonth={selected,...bounds,accounts:monthAccounts};
+  if(options.funding){
+   const through=selected>current?selected:shiftBillingMonth(current,1);
+   accountMonth.funding=fundingView(outlookState,accounts,outlookCards,outlookFunds,savingsGoals,monthAccounts,asOf,selected,through);
+  }
  }
  const cashflow={reserve:funds.reserves?.living??null,forecast:funds.monthEnd,available:funds.currentAllowance};
  const cardCharges=Object.fromEntries(s.plans.filter(p=>p.status==='confirmed'&&s.cards.some(c=>c.id===p.payment)).map(plan=>{

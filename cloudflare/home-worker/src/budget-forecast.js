@@ -1,10 +1,13 @@
+import {planActualCandidates} from '../public/apps/household-budget/transactions.js';
+import {recurringMonth} from './budget-recurring.js';
+
 export function shiftBillingMonth(month, offset) {
  const [year, number] = month.split('-').map(Number);
  return new Date(Date.UTC(year, number - 1 + offset, 1)).toISOString().slice(0, 7);
 }
 
 export function ruleCoversMonth(rule, month) {
- if (rule.firstMonth && month < rule.firstMonth) return false;
+ if (rule.firstMonth && month < rule.firstMonth || !recurringMonth(rule.schedule, month)) return false;
  const term = rule.term;
  if (!term || term.kind === 'ongoing') return true;
  if (month > term.endMonth) return false;
@@ -34,7 +37,13 @@ export function billEvidence(state, bill, cardDue) {
  }));
  const plans = state.plans.filter(plan => plan.status === 'planned' && plan.payment === card.id &&
   cardDue(card, plan.manualDue ? plan.dueDate : plan.nominalDate, state.holidays)?.slice(0, 7) === bill.month
- ).map(plan => ({id:plan.id, name:plan.name, date:plan.manualDue ? plan.dueDate : plan.nominalDate, amount:plan.amount, version:plan.version}));
+ ).map(plan => {
+  const date=plan.manualDue?plan.dueDate:plan.nominalDate;
+  const newSchedule=state.rules.find(rule=>rule.id===plan.ruleId)?.schedule;
+  const possibleDuplicate=!!newSchedule&&planActualCandidates(state,'expense',{date,amount:plan.amount,to:card.id})
+   .some(candidate=>entries.some(entry=>entry.id===candidate.id));
+  return {id:plan.id,name:plan.name,date,amount:plan.amount,version:plan.version,...(possibleDuplicate&&{possibleDuplicate})};
+ });
  const completed = state.plans.filter(plan => plan.status === 'confirmed' && plan.payment === card.id && plan.entryId);
  return {entries, plans, completed};
 }
@@ -46,7 +55,7 @@ export function projectBill(bill, evidence, legacy) {
  const future = new Map((snapshot?.future || []).map(row => [row.id, row]));
  const inherited = new Set(evidence.completed.filter(plan => {
   const choice = future.get(plan.id);
-  return choice?.coverage === 'extra' && plan.version === choice.version + 1;
+  return !plan.existingPosting&&choice?.coverage === 'extra' && plan.version === choice.version + 1;
  }).map(plan => plan.entryId));
  const entries = evidence.entries.map(entry => {
   const decision = decisions.get(entry.id);
@@ -57,17 +66,17 @@ export function projectBill(bill, evidence, legacy) {
   // Keep an already linked fixed cost out of the recurring forecast even if its plan changes.
   const reviewed = choice?.version === plan.version && (!choice.linkedEntryId ||
    entries.some(entry => entry.id === choice.linkedEntryId && entry.signature === choice.linkedSignature));
-  return {...plan, reviewed, add:reviewed && choice.coverage === 'extra'};
+  return {...plan, reviewed, add:!plan.possibleDuplicate&&reviewed&&choice.coverage==='extra'};
  });
  const separate = sum(entries.filter(entry => entry.coverage === 'extra'));
  const recurring = sum(plans.filter(plan => plan.add));
  const included = sum(entries.filter(entry => entry.coverage === 'included'));
- const useAmount = snapshot ? Math.max(0,snapshot.amount + separate) : Math.max(0,legacy - sum(evidence.plans));
+ const useAmount = snapshot ? Math.max(0,snapshot.amount + separate) : Math.max(0,legacy - sum(evidence.plans.filter(plan=>!plan.possibleDuplicate)));
  const projected = bill.actual ?? Math.max(0, snapshot ? snapshot.amount + separate + recurring : legacy);
  const recurringContribution = bill.actual == null ? Math.max(0,projected-useAmount) : 0;
  return {
   projected, entries, plans, separate, recurring, recurringContribution, included, registered:sum(entries),
-  review:!!snapshot && (entries.some(entry => entry.coverage === 'review') || plans.some(plan => !plan.reviewed)),
+  review:plans.some(plan=>plan.possibleDuplicate)||!!snapshot && (entries.some(entry => entry.coverage === 'review') || plans.some(plan => !plan.reviewed)),
   uncertain:bill.actual == null,
   unknown:bill.actual == null && !snapshot && legacy <= 0,
  };
@@ -130,7 +139,7 @@ export function plannedCashFlows(state, asOf) {
   const key=incomeKey(plan.to,plan.date,plan.amount);
   if(!incomePlans.has(key))incomePlans.set(key,[]);
   incomePlans.get(key).push(plan);
-  if (!benefitName(plan.name) && !benefitName(plan.memo) && !benefitName(plan.category)) continue;
+  if (!['child','support'].includes(plan.budgetKey)&&!benefitName(plan.name) && !benefitName(plan.memo) && !benefitName(plan.category)) continue;
   const month = plan.date.slice(0,7);
   if (!benefits.has(month)) benefits.set(month,[]);
   benefits.get(month).push(plan);

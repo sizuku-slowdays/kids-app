@@ -36,11 +36,16 @@ export function nextCardBudget(state,funds,cards,savings,asOf) {
   const override=overrides[rule.id];
   const receiptMonth=shiftBillingMonth(month,rule.receiptOffset);
   const selected={...rule,...override};
+  const scheduled=(state.cashPlans||[]).filter(plan=>plan.ruleId&&plan.month===receiptMonth&&plan.budgetKey===rule.id);
+  const managedRule=(state.incomeRules||[]).find(item=>item.budgetKey===rule.id);
+  const scheduledIds=new Set((state.cashPlans||[]).filter(plan=>plan.budgetKey===rule.id&&plan.status==='confirmed')
+   .map(plan=>plan.postingId).filter(Boolean));
   // The two child benefits share a single slot, even when a legacy label is simply 手当.
   const benefit=['child','support'].includes(rule.id);
-  if(!applies(rule,receiptMonth)||override?.enabled===false)continue;
+  if(!scheduled.length&&(managedRule||!applies(rule,receiptMonth)||override?.enabled===false))continue;
+  if(scheduled.length&&scheduled.every(plan=>plan.status==='cancelled'))continue;
   const candidate=row=>kindOf(row)==='other'&&row.amount===selected.amount&&(!selected.accountId||(row.payment||row.to)===selected.accountId);
-  const matches=row=>(benefit?['child','support','benefit'].includes(kindOf(row)):kindOf(row)===rule.id)||candidate(row);
+  const matches=row=>row.ruleId?row.budgetKey===rule.id:scheduledIds.has(row.id)||(benefit?['child','support','benefit'].includes(kindOf(row)):kindOf(row)===rule.id)||candidate(row);
   const posted=actual.filter(e=>!consumedActual.has(e.id)&&e.date.slice(0,7)===receiptMonth&&matches(e));
   const plans=pending.filter(p=>!consumedPlans.has(p.id)&&p.date.slice(0,7)===receiptMonth&&matches(p));
   posted.forEach(e=>consumedActual.add(e.id));plans.forEach(p=>consumedPlans.add(p.id));

@@ -389,3 +389,8 @@ dialog form [hidden]{display:none!important}
  .account-balances button{min-height:44px}
  .account-balances .cell-updated{white-space:normal}
 }
+
+/* Purchase list */
+@media(min-width:760px){nav{grid-template-columns:repeat(11,minmax(0,1fr))}}
+nav button:nth-child(9)::before{content:'▥'}nav button:nth-child(10)::before{content:'⚙'}nav button:nth-child(11)::before{content:'✓'}
+.purchase-row .purchase-actions{flex:1 0 100%;grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}.purchase-actions button{flex:0 1 auto;min-height:38px;font-size:13px}

@@ -541,3 +541,7 @@ HOME入口と保護者向けの当日課題・習得一覧を追加。
 ## 2026-12-14 HOME家計簿 STEP 05 口座・現金
 
 起点 `f175d1a`、本番ブランチ `feat/home-auth-foundation`。口座・現金一覧、根拠と入出金履歴、現金保管場所、残高更新、振替重複確認を追加。revision 149の読み取り専用コピーで3か月分の既存計算が一致。Chromeの1280px・390pxで合成データの画面操作を検証。全体テスト260件中254件成功。失敗6件は起点でも再現。
+
+## 2026-12-17 HOME家計簿 購入予定リスト
+
+起点 feat/home-auth-foundation 52d7e7b1e2eca1ffbe402f82d27483186abc8a30。レビュー用ブランチで購入予定一覧・一括入力・照合・別枠見込額を実装。関連ファイル: household-budget の app.js / purchase-list.js / style.css / index.html、budget-core.js、index.ts、関連テスト。既存状態の変更なし、購入予定登録時に残高・明細・予定引落は変更なし。Node合成単体テスト124件合格。API/アセットの追加試験コードは作成したが Miniflare/Wrangler が実行環境にないため未実行。画面実機、本番デプロイ、実データ照合は未確認。

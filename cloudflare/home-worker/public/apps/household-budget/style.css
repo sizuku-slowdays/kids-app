@@ -407,3 +407,21 @@ nav button:nth-child(9)::before{content:'▥'}nav button:nth-child(10)::before{c
  .funding-timeline .cell-payment::before{content:attr(data-label) ' ';color:var(--muted)}
  .funding-accounts .cell-action button,.funding-timeline .cell-action button{min-height:44px}
 }
+
+.card-funding-tools {
+ display: flex;
+ flex-wrap: wrap;
+ align-items: end;
+ gap: .5rem .75rem;
+ margin-block-end: .65rem;
+}
+.card-funding-tools label {
+ flex: 0 1 9rem;
+ margin: 0;
+}
+.budget-card-funding .budget-result {
+ margin-block-end: .6rem;
+}
+.budget-card-funding details {
+ scroll-margin-block: .8rem;
+}

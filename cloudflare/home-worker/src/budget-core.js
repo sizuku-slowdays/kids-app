@@ -1,3 +1,4 @@
+import {cardFunding} from './budget-card-funding.js';
 import {purchaseCandidates,purchaseReferences,purchaseOverview} from '../public/apps/household-budget/purchase-list.js';
 import {recurringMonth,recurringAmount,incomeRuleMonth,missingIncomeRules} from './budget-recurring.js';
 import {ordinaryEntryImpact,confirmedBillExpense,advanceReferenceLookup,activeAdvanceSettlements,advanceSettlementPostingMatches,planActualCandidates} from '../public/apps/household-budget/transactions.js';
@@ -25,6 +26,19 @@ export function monthDate(month,date){fail(/^\d{4}-\d{2}$/.test(month),'対象�
 export function monthShift(month,offset){monthDate(month,1);fail(Number.isInteger(offset)&&Math.abs(offset)<=24,'月の指定を確認してください');const [y,m]=month.split('-').map(Number);return new Date(Date.UTC(y,m-1+offset,1)).toISOString().slice(0,7);}
 export function businessDate(date,holidays=[]){day(date);for(let i=0;i<40;i++){const d=new Date(date+'T00:00:00Z'),w=d.getUTCDay(),md=date.slice(5);if(w!==0&&w!==6&&!['12-31','01-01','01-02','01-03'].includes(md)&&!holidays.includes(date))return date;d.setUTCDate(d.getUTCDate()+1);date=d.toISOString().slice(0,10);}throw new BudgetError('銀行休日の設定を確認してください');}
 export function cardDue(card,date,holidays=[]){if(!card.accountId||!card.closingDay||!card.paymentDay)return null;const cycle=date.slice(0,7),closing=monthDate(cycle,card.closingDay),closeMonth=date>closing?monthShift(cycle,1):cycle;return businessDate(monthDate(monthShift(closeMonth,card.monthOffset),card.paymentDay),holidays);}
+function cardFundingCycle(card,date,holidays){
+ if(!card.accountId||!card.paymentDay||!card.closingDay)return {};
+ const cycle=date.slice(0,7);
+ const closing=monthDate(cycle,card.closingDay);
+ const month=monthShift(date>closing?monthShift(cycle,1):cycle,card.monthOffset);
+ return {closing,month,dueDate:cardDue(card,date,holidays)};
+}
+function forecastBillingMonth(entry,card,holidays){
+ if(entry.csvBilling?.status==='confirmed')return entry.csvBilling.month;
+ if(!entry.dueDate)return null;
+ const cycle=cardFundingCycle(card,entry.date,holidays);
+ return cycle.dueDate===entry.dueDate?cycle.month:entry.dueDate.slice(0,7);
+}
 const categories=['その他','食費','おやつ','日用品','医療費','祖母・医療費','祖母・利用分','子ども','学校','習い事','ゲーム・娯楽','宝くじ','美容','犬','交通・ガソリン','外食','仕事立替','通信・サブスク','車・ローン','生活費','特別費','被服・美容','ペット'];
 // Preserve the original initial state used to replay existing audit histories.
 export function newBudget(){return {version:1,startDate:null,accounts:['楽天銀行','ゆうちょ','福岡銀行','auじぶん銀行','福岡中央銀行','現金'].map((name,i)=>({id:i===5?'cash':'bank-'+i,name,kind:i===5?'cash':'bank',opening:null,openingDate:null})),cards:[{id:'pink',name:'楽天PINK',accountId:null,closingDay:null,paymentDay:null,monthOffset:1,opening:null},{id:'visa',name:'楽天VISA',accountId:null,closingDay:null,paymentDay:null,monthOffset:1,opening:null}],entries:[],journal:[],rules:[],plans:[],bills:[],adjustments:[],transfers:[],categories:{tree:Object.fromEntries(categories.map(c=>[c,{}])),hidden:[]},holidays:[],preferences:{payment:'pink'},legacy:null,importIssues:[],importHash:null};}
@@ -97,9 +111,15 @@ function termFromInput(term){
  monthDate(endMonth,1);
  return {kind:term.kind,firstMonth:term.firstMonth,total:term.total,endMonth,priorPaid};
 }
-export function billProjection(s,b){
- const expected=billExpected(s,b),historicalForecast=historicalCardForecast(s,b);
- const evidence=billEvidence(s,b,cardDue);
+export function billProjection(s,b,byBillingMonth=false){
+ const evidence=billEvidence(s,b,cardDue,byBillingMonth?{
+  entryMonth:(entry,card)=>forecastBillingMonth(entry,card,s.holidays),
+  planMonth:(card,date)=>cardFundingCycle(card,date,s.holidays).month,
+ }:undefined);
+ const postedIds=byBillingMonth?new Set(s.entries.filter(entry=>entry.ledgerIncluded).map(entry=>entry.id)):null;
+ const expected=byBillingMonth?evidence.entries.filter(entry=>postedIds.has(entry.id))
+  .reduce((total,entry)=>total+entry.amount,b.openingAllocation||0):billExpected(s,b);
+ const historicalForecast=historicalCardForecast(s,b);
  const pendingCharges=evidence.plans.reduce((total,plan)=>total+plan.amount,0);
  const unambiguousCharges=evidence.plans.filter(plan=>!plan.possibleDuplicate).reduce((total,plan)=>total+plan.amount,0);
  const forecast=projectBill(b,evidence,expected+unambiguousCharges+historicalForecast);
@@ -128,12 +148,12 @@ function forecastSchedules(s,asOf,through){
   const cardMonths=new Set();
   for(const entry of state.entries){
    if(entry.void||entry.payment!==card.id||entry.csvBilling?.status==='pending')continue;
-   const month=entry.ledgerIncluded?entry.dueDate?.slice(0,7):entry.csvImported&&state.startDate&&entry.date<state.startDate?entry.csvBilling?.month:null;
+   const month=entry.ledgerIncluded?forecastBillingMonth(entry,card,state.holidays):entry.csvImported&&state.startDate&&entry.date<state.startDate?entry.csvBilling?.month:null;
    if(month)cardMonths.add(month);
   }
   for(const plan of state.plans){
    if(plan.status!=='planned'||plan.payment!==card.id)continue;
-   const month=cardDue(card,plan.manualDue?plan.dueDate:plan.nominalDate,state.holidays)?.slice(0,7);
+   const month=cardFundingCycle(card,plan.manualDue?plan.dueDate:plan.nominalDate,state.holidays).month;
    if(month)cardMonths.add(month);
   }
   for(const month of cardMonths){
@@ -467,13 +487,28 @@ export function applyBudgetCommand(original,command,context){const s=clone(origi
    checkDuplicate:true,allowDuplicate:d.allowDuplicate}},context);
  }
  case 'account.open':{fail(s.startDate,'ホームの「開始残高を設定」から先に残高管理を開始してください');fail(d.confirm===true,'この残高と開始日にチェックしてください');const a=find(s.accounts,d.id);fail(a.opening===null,'開始残高は設定済みです',409);a.openingDate=day(d.date);fail(a.openingDate>=s.startDate&&a.openingDate<=now,'開始日を確認してください');a.opening=yenAmount(d.amount,true);break;}
+ case 'card.provisional':{
+  const card=find(s.cards,d.payment);
+  fail(s.startDate&&day(d.date)>=s.startDate,'開始日以降のカード利用を登録してください');
+  const merchant=text(d.merchant,500);
+  fail(merchant,'店名を入力してください');
+  const due=cardFundingCycle(card,d.date,s.holidays);
+  fail(due.dueDate&&due.dueDate>=d.date,'カードの締め日・支払日・引落口座を確認してください');
+  fail(!s.bills.some(bill=>bill.cardId===card.id&&bill.month===due.month&&bill.status==='confirmed'),
+   '設定上の請求月は引落済みです。カード設定と請求月を確認してください',409);
+  const entry=cleanEntry({id:d.id,date:d.date,payment:card.id,amount:d.amount,merchant,memo:merchant},now);
+  fail(!s.entries.some(item=>item.id===entry.id),'この取引は登録済みです',409);
+  entry.cardProvisional=true;
+  activeEntry(s,entry,now,true);
+  break;
+ }
  case 'entry.add':{const e=cleanEntry(d,now);fail(!s.entries.some(x=>x.id===e.id),'この取引は登録済みです',409);fail(s.cards.some(c=>c.id===e.payment)||s.accounts.some(a=>a.id===e.payment&&a.kind==='cash')||d.bankEntry===true&&s.accounts.some(a=>a.id===e.payment&&a.kind==='bank')||e.type!=='expense'&&s.accounts.some(a=>a.id===e.payment),'買い物の支払元は'+Object.values(rakutenCardNames).join('・')+'・現金です');validateRelatedRefund(s,e);activeEntry(s,e,now,!!s.startDate&&e.date>=s.startDate);s.preferences.payment=e.payment;s.preferences.payments||={};s.preferences.payments[e.type]=e.payment;s.preferences.category=e.splits[0].category;s.preferences.middle=e.splits[0].middle;s.preferences.small=e.splits[0].small;s.preferences.person=e.splits[0].person;for(const part of e.splits)if(!Object.hasOwn(s.categories.tree,part.category))s.categories.tree[part.category]={};break;}
  case 'entry.edit':{const old=find(s.entries,d.id);fail(!(s.savingsGoalEvents||[]).some(event=>event.entryId===old.id),'積立から充当した支出です');fail(!(s.cashPlans||[]).some(p=>p.postingId===old.id&&p.status==='confirmed'),'入金予定の画面から確定を取り消してください');fail(!s.plans.some(p=>p.entryId===old.id&&p.status==='confirmed'),'固定費は引落を取り消してから修正してください');fail(!old.void,'取り消し済みです',409);const next=cleanEntry({...old,...d,splits:d.splits||(old.splits.length===1?[{...old.splits[0],amount:d.amount??old.amount,category:d.category??old.splits[0].category,person:d.person??old.splits[0].person}]:old.splits)},now);validateSavings(s,next);fail(!old.relatedEntryId||old.relatedEntryId===next.relatedEntryId,'返金の元取引は変更できません');validateRelatedRefund(s,next);validateRefundSourceChange(s,old,next);const sameDebit=['expense','advance'].includes(old.type)&&['expense','advance'].includes(next.type);
  const metadataAware=s.classificationVersion||Object.hasOwn(d,'purchase');
  const financialChange=!metadataAware||['date','amount','payment'].some(key=>next[key]!==old[key])||next.type!==old.type&&!sameDebit;
  if(activeAdvanceSettlements(s).some(settlement=>settlement.items.some(item=>item.id===old.id)))fail(!financialChange&&next.type===old.type,'精算済みの立替は金額や支払元を変更できません');
  if(old.type==='advance'&&next.type!=='advance')fail(!s.entries.some(e=>!e.void&&e.type==='recovery'&&e.linkedAdvanceId===old.id),'回収済みの立替は種類を変更できません');
- if(old.ledgerIncluded&&financialChange)undoSource(s,'entry:'+old.id,now,'取引の編集');next.legacyIds=old.legacyIds;next.legacyPayment=old.legacyPayment;next.legacyKey=old.legacyKey;next.balanceIncludedExternally=old.balanceIncludedExternally;next.csvImported=old.csvImported;if(old.merchant)next.merchant=old.merchant;if(old.csvBilling&&next.payment===old.payment)next.csvBilling=clone(old.csvBilling);next.ledgerIncluded=old.ledgerIncluded;if(financialChange)postEntry(s,next,now);else if(Object.hasOwn(old,'dueDate'))next.dueDate=old.dueDate;if(!metadataAware&&next.csvBilling)next.dueDate=old.dueDate;s.entries[s.entries.findIndex(e=>e.id===old.id)]=next;break;}
+ if(old.ledgerIncluded&&financialChange)undoSource(s,'entry:'+old.id,now,'取引の編集');next.legacyIds=old.legacyIds;next.legacyPayment=old.legacyPayment;next.legacyKey=old.legacyKey;next.balanceIncludedExternally=old.balanceIncludedExternally;next.csvImported=old.csvImported;if(old.cardProvisional)next.cardProvisional=true;if(old.merchant)next.merchant=old.merchant;if(old.csvBilling&&next.payment===old.payment)next.csvBilling=clone(old.csvBilling);next.ledgerIncluded=old.ledgerIncluded;if(financialChange)postEntry(s,next,now);else if(Object.hasOwn(old,'dueDate'))next.dueDate=old.dueDate;if(!metadataAware&&next.csvBilling)next.dueDate=old.dueDate;s.entries[s.entries.findIndex(e=>e.id===old.id)]=next;break;}
  case 'entry.apply':{const e=find(s.entries,d.id);fail(d.confirm===true&&!e.void&&!e.ledgerIncluded&&!e.balanceIncludedExternally,'反映対象を確認してください',409);if(d.payment)e.payment=id(d.payment);e.ledgerIncluded=true;postEntry(s,e,now);break;}
  case 'entry.void':{const e=find(s.entries,d.id);fail(!(s.savingsGoalEvents||[]).some(event=>event.entryId===e.id),'積立から充当した支出です');fail(!(s.cashPlans||[]).some(p=>p.postingId===e.id&&p.status==='confirmed')||context.fromCashPlan===true,'入金予定の画面から確定を取り消してください');fail(!s.plans.some(p=>p.entryId===e.id&&p.status==='confirmed'),'固定費は口座画面から取り消してください');fail(!e.void,'すでに取り消し済みです',409);validateRefundSourceChange(s,e,null);fail(!activeAdvanceSettlements(s).some(x=>x.items.some(item=>item.id===e.id)),'先に関連する立替精算を取り消してください');if(e.type==='advance'){const resolve=advanceReferenceLookup(s.entries);fail(!s.entries.some(row=>!row.void&&row.type==='recovery'&&resolve(row.linkedAdvanceId)?.id===e.id),'先に関連する立替回収を取り消してください');}if(e.ledgerIncluded)undoSource(s,'entry:'+e.id,now,text(d.reason||'取引の取り消し',500));e.void=true;break;}
  case 'transfer':{
@@ -1000,7 +1035,7 @@ export function budgetSummary(s,asOf,month=asOf.slice(0,7),basis='date',options=
  const schedule=monthlyScheduleStatus(s,month);
  const generation=missingBudgetMonths(s,asOf);
  const projectedState=forecastSchedules(s,asOf);
- const projectedCards=cards.map(card=>({...card,bills:projectedState.bills.filter(b=>b.cardId===card.id).map(b=>billProjection(projectedState,b))}));
+ const projectedCards=cards.map(card=>({...card,bills:projectedState.bills.filter(b=>b.cardId===card.id).map(b=>billProjection(projectedState,b,true))}));
  const unconfigured=s.cards.some(card=>!card.accountId||!card.paymentDay);
  const savingsGoals=savingsOverview(s,asOf);
  const funds=forecastFunds({...s,cashPlans:projectedState.cashPlans},accounts,projectedCards,asOf,unconfigured,projectedState.plans,savingsGoals);
@@ -1011,7 +1046,7 @@ export function budgetSummary(s,asOf,month=asOf.slice(0,7),basis='date',options=
   const selected=/^\d{4}-(0[1-9]|1[0-2])$/.test(requested)&&requested>=bounds.min&&requested<=bounds.max?requested:current;
   const outlook=selected>shiftBillingMonth(current,1)?forecastSchedules(s,asOf,selected):projectedState;
   const outlookCards=outlook===projectedState?projectedCards:cards.map(card=>({...card,
-   bills:outlook.bills.filter(bill=>bill.cardId===card.id).map(bill=>billProjection(outlook,bill))}));
+   bills:outlook.bills.filter(bill=>bill.cardId===card.id).map(bill=>billProjection(outlook,bill,true))}));
   const outlookState={...s,cashPlans:outlook.cashPlans};
   const outlookFunds=outlook===projectedState&&selected<=funds.horizon?funds:
    forecastFunds(outlookState,accounts,outlookCards,asOf,unconfigured,outlook.plans,savingsGoals,selected);
@@ -1030,7 +1065,25 @@ export function budgetSummary(s,asOf,month=asOf.slice(0,7),basis='date',options=
   return [plan.id,{month:billMonth||null,status:bill?.status==='confirmed'?'paid':bill?.actual!=null?'billed':'used'}];
  }));
  const installments=Object.fromEntries(s.rules.filter(r=>r.term).map(rule=>[rule.id,{...installmentProgress(s,rule),outside:s.plans.filter(plan=>plan.ruleId===rule.id&&plan.status==='planned'&&!ruleCoversMonth(rule,plan.month)).map(plan=>plan.month)}]));
- const known=accounts.some(a=>a.balance!==null),cardKnown=cards.every(c=>c.balance!==null),assets=known?accounts.filter(a=>a.balance!==null).reduce((n,a)=>n+a.balance,0):null,debt=cardKnown?cards.reduce((n,c)=>n+Math.max(0,c.balance),0):null;const cardBudget=nextCardBudget(projectedState,funds,projectedCards,savingsGoals,asOf);return {cardBudget,purchaseList:purchaseOverview(s,asOf,cardBudget,funds,cardDue),cashflow,funds,accountMonth,savingsGoals,spendingMonths:spendingMonthSummary(s,funds,asOf,options.defaultMonthlyBenefit),generation,installments,cardCharges,daily,accounts,cashBalance,cards,income,expense,category,people,categoryBreakdown,saved,savings,waived,advanceReceived,advances,assets,debt,net:assets===null||debt===null?null:assets-debt,unreconciled:cards.flatMap(c=>c.bills.filter(b=>b.status==='confirmed'&&b.reconciliation!==0)),basis,month,schedule};
+ const known=accounts.some(a=>a.balance!==null),cardKnown=cards.every(c=>c.balance!==null),assets=known?accounts.filter(a=>a.balance!==null).reduce((n,a)=>n+a.balance,0):null,debt=cardKnown?cards.reduce((n,c)=>n+Math.max(0,c.balance),0):null;const cardBudget=nextCardBudget(projectedState,funds,projectedCards,savingsGoals,asOf);
+ const purchaseList=purchaseOverview(s,asOf,cardBudget,funds,cardDue);
+ let cardAvailability;
+ if(options.cardFunding){
+  const next=monthShift(asOf.slice(0,7),1);
+  const cycleFor=(card,date)=>cardFundingCycle(card,date,s.holidays);
+  const through=[next,...cards.filter(card=>['pink','visa'].includes(card.id)).flatMap(card=>{
+   const cycles=[asOf,monthDate(next,1),monthDate(next,31)].map(date=>cycleFor(card,date));
+   return [...cycles.map(cycle=>cycle.dueDate?.slice(0,7)),
+    ...card.bills.filter(bill=>bill.status==='planned'&&cycles.some(cycle=>cycle.month===bill.month)).map(bill=>bill.dueDate.slice(0,7))];
+  }).filter(Boolean)].sort().at(-1);
+  const outlook=forecastSchedules(s,asOf,through);
+  const outlookCards=cards.map(card=>({...card,bills:outlook.bills.filter(bill=>bill.cardId===card.id).map(bill=>billProjection(outlook,bill,true))}));
+  const outlookFunds=forecastFunds(outlook,accounts,outlookCards,asOf,unconfigured,outlook.plans,savingsGoals,through);
+  const outlookPurchases=purchaseOverview(outlook,asOf,cardBudget,outlookFunds,cardDue);
+  cardAvailability=cardFunding(outlook,accounts,outlookCards,outlookFunds,savingsGoals,outlookPurchases,asOf,through,
+   [asOf,monthDate(next,1)],cycleFor);
+ }
+ return {cardBudget,purchaseList,cardAvailability,cashflow,funds,accountMonth,savingsGoals,spendingMonths:spendingMonthSummary(s,funds,asOf,options.defaultMonthlyBenefit),generation,installments,cardCharges,daily,accounts,cashBalance,cards,income,expense,category,people,categoryBreakdown,saved,savings,waived,advanceReceived,advances,assets,debt,net:assets===null||debt===null?null:assets-debt,unreconciled:cards.flatMap(c=>c.bills.filter(b=>b.status==='confirmed'&&b.reconciliation!==0)),basis,month,schedule};
 }
 export function legacyExport(s){const raw=s.legacy?.data?.entries?s.legacy.data:s.legacy||{version:6},entries=[];for(const e of s.entries.filter(e=>!e.void)){e.splits.forEach((p,i)=>entries.push({id:e.legacyIds?.[i]||e.id+':'+i,date:e.date,type:e.type,amount:p.amount,payment:s.cards.find(c=>c.id===e.payment)?.name||s.accounts.find(a=>a.id===e.payment)?.name||e.legacyPayment,category:p.category,categoryMiddle:p.middle,categorySmall:p.small,person:p.person,expenseNature:p.nature,memo:e.memo,settleMonth:e.settleMonth,counterparty:e.counterparty,linkedAdvanceId:e.linkedAdvanceId,...(e.splits.length>1?{receiptId:e.legacyKey?.replace(/^receipt:/,'')||e.id,receiptTotal:e.amount,splitIndex:i,splitCount:e.splits.length}:{})}));}const deletedIds=[...(raw.deletedIds||[]),...s.entries.filter(e=>e.void).flatMap(e=>e.legacyIds?.length?e.legacyIds:e.splits.map((_,i)=>e.id+':'+i)).map(id=>({id}))];const outputIds=new Set(entries.map(e=>e.id));for(const e of s.entries)for(const key of e.legacyIds||[])if(!outputIds.has(key))deletedIds.push({id:key});const represented=new Set(s.entries.flatMap(e=>e.legacyIds||[]));entries.push(...clone((raw.entries||[]).filter(e=>!represented.has(e.id))));return {...clone(raw),entries,deletedIds,categories:clone(s.categories),migrationIssues:clone(s.importIssues),preservedOriginal:clone(s.legacy)};}
 

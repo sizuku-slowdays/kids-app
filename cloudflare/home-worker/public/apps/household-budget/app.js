@@ -1,6 +1,6 @@
 import {purchaseCandidates,purchaseReferences} from './purchase-list.js?v=20261217-01';
 import {budgetTransactions,monthlyTransactions,filterTransactions,transactionTypes,transactionStates,monthMetrics,advanceRecords,advanceStates,activeAdvanceSettlements,planActualCandidates} from './transactions.js?v=20261217-step06';
-import {decodeCardCsv,parseRakutenCsv,fingerprint,merchantKey,detectStatementMonth,planCsvImport,rakutenFileCard,rakutenCardNames} from './card-csv.js?v=20261213-step01';
+import {decodeCardCsv,parseRakutenCsv,fingerprint,merchantKey,detectStatementMonth,planCsvImport,rakutenFileCard,rakutenCardNames} from './card-csv.js?v=20261218-step08';
 import {dailySpending} from './daily-spending.js';
 
 const $=id=>document.getElementById(id),root=$('app'),dialog=$('dialog');
@@ -15,7 +15,7 @@ let calendarStatus={enabled:false,pending:0};
 let spendingDate='';
 let data,summary,revision=0,userId='',today='',tab=pageFromURL(),accountId='',month='',basis='date',busy=false,inMemoryPending=null;
 const api='/api/household-budget';
-let accountViewMonth='',fundingMonth='',loadSequence=0;
+let accountViewMonth='',fundingMonth='',loadSequence=0,cardUseMonth=0;
 let showScheduleHistory=false;
 const expandedFixedGroups=new Set(), cardStatementMonths=new Map();
 let entryFilters={};
@@ -168,7 +168,7 @@ function dateCell(value){
  date.dateTime=value;return date;
 }
 function details(host,title){const d=el('details');d.append(el('summary',title));host.append(d);return d;}
-async function load(){const sequence=++loadSequence;const value=await request('?'+new URLSearchParams({...(month?{month}:{}),...(tab==='accounts'?{accountMonth:accountViewMonth||today.slice(0,7)||'current'}:{}),...(tab==='home'||tab==='funding'?{accountMonth:tab==='funding'?fundingMonth||'current':'current',funding:'1'}:{}),basis}));if(sequence!==loadSequence)return;if(userId&&userId!==value.userId){closePrivate();inMemoryPending=null;spendingDate='';accountViewMonth='';fundingMonth='';}userId=value.userId;calendarStatus=value.calendar||{enabled:false,pending:0};data=value.data;summary=value.summary;revision=value.revision;today=value.today;month=month||today.slice(0,7);
+async function load(){const sequence=++loadSequence;const value=await request('?'+new URLSearchParams({...(month?{month}:{}),...(tab==='accounts'?{accountMonth:accountViewMonth||today.slice(0,7)||'current'}:{}),...(tab==='home'||tab==='funding'?{accountMonth:tab==='funding'?fundingMonth||'current':'current',funding:'1'}:{}),...(['home','cards','purchases'].includes(tab)?{cardFunding:'1'}:{}),basis}));if(sequence!==loadSequence)return;if(userId&&userId!==value.userId){closePrivate();inMemoryPending=null;spendingDate='';accountViewMonth='';fundingMonth='';cardUseMonth=0;}userId=value.userId;calendarStatus=value.calendar||{enabled:false,pending:0};data=value.data;summary=value.summary;revision=value.revision;today=value.today;month=month||today.slice(0,7);
  if(!pending()){for(const targetMonth of summary.generation||[]){try{await send('plans.generate',{month:targetMonth});return load();}catch(e){if(e.status!==409)throw e;break;}}}render();await openBudgetLink();}
 function nextMonth(m){const [y,n]=m.split('-').map(Number);return new Date(Date.UTC(y,n,1)).toISOString().slice(0,7);}
 function render(){
@@ -439,7 +439,7 @@ function incomeOutlookForm(monthOnly=false){
 function nextCardBudget(host,funds){
  const b=summary.cardBudget;if(!b)return;
  const panel=el('div',undefined,'next-card-budget');host.append(panel);
- panel.append(el('h3',monthLabel(b.month)+'の収入・楽天カード予算（暫定）'));
+ panel.append(el('h3',monthLabel(b.month)+'の生活予算'));
  const total=rows=>rows.reduce((n,x)=>n+x.amount,0);
  const incomeGrid=el('div',undefined,'income-budget-grid');panel.append(incomeGrid);
  metric(incomeGrid,'翌月に使う給与',b.incomes.some(i=>i.id==='salary'&&i.status==='unset')?null:total(b.incomes.filter(i=>i.id==='salary')));
@@ -457,7 +457,7 @@ function nextCardBudget(host,funds){
  if(b.issues.includes('timing'))panel.append(el('p',messages.timing,'notice'));
  const d=details(panel,'予算の計算内訳・設定'+(b.issues.length?'（確認 '+b.issues.length+'件）':''));
  d.id='next-card-budget-detail';
- metric(result,'あとカードで使える金額',b.usable,{
+ metric(result,'翌月予算上の差引見込',b.usable,{
   display:b.usable===null?'算出不可／要確認':yen(b.usable),state:b.usable===null?'':'暫定',detail:d,
  });
  for(const code of b.issues)d.append(el('p',messages[code]||code,'notice'));
@@ -682,7 +682,7 @@ function cashflowHome(){
  s.append(el('p',shown==null?'口座残高の設定が必要です':yen(Math.max(0,shown)),'amount'));
  if(provisional&&shown!=null)s.append(el('p','暫定・未確認の支払い等により、実際の繰越額は変動します。','notice'));
  if(estimate!=null&&estimate<0)s.append(el('p','登録済みの金額でも '+yen(-estimate)+' 不足しています。','notice'));
- nextCardBudget(s,funds);
+ nextCardBudget(details(s,'翌月の生活予算・収入設定'),funds);
  purchaseListMetrics(s);
  const calc=details(s,'今月の計算内訳');
  const balanceDetails=details(calc,'現在の口座・現金合計　'+yen(funds.currentAssets));
@@ -781,6 +781,7 @@ function home(){
   metric(top,'今月末残高・翌月繰越見込み',funding.monthEnd,{state:funding.provisional?'登録済み分の暫定':undefined});
   top.append(button('資金繰りを開く',()=>openBudgetTab('funding'),'primary'));
  }
+ renderCardFunding(section('家計としてあと使えるカード額'));
  cashflowHome();const spending=details(root,'引落月で見る収支・繰り越し');spendingMonths(spending);const extra=details(root,'日別支出・口座・今月の収支');dailyTotal(extra);const cards=el('div',undefined,'summary-grid');for(const [label,value,detail]of [['管理中の口座・現金合計',summary.assets,'開始残高を設定した口座のみ'],['カード未払金',summary.debt,Object.values(rakutenCardNames).join('・')+'の残り'],['未払金を差し引いた金額',summary.net,'口座合計とは分けて表示']]){const c=el('div',undefined,'card');c.append(el('small',label),el('p',yen(value),'amount'),el('small',detail));cards.append(c);}extra.append(cards);
  const s=section('口座と、今月末までの見込み',extra);s.append(el('p','確認待ちと今月末までの入金・振替・引落予定を含めます。未割当のカード開始残高・未登録の引落は見込額に含まれません。','muted'));const grid=el('div',undefined,'cards');for(const a of summary.accounts.filter(a=>a.opening!==null)){const c=el('article',undefined,'card');c.append(el('h3',a.name),el('p',yen(a.balance),'amount'));metric(c,'入金予定',a.plannedIn);metric(c,'引落・振替予定',a.upcoming+a.plannedOut);metric(c,'予定反映後の見込',a.forecast);if(a.pendingCount)c.append(el('p','確認待ち '+a.pendingCount+'件','badge'));c.append(button('口座を見る',()=>openBudgetTab('accounts',{account:a.id})));grid.append(c);}s.append(grid);const unconfigured=summary.accounts.filter(a=>a.opening===null);if(unconfigured.length){const closed=details(s,'まだ開始していない口座（'+unconfigured.length+'件）');for(const a of unconfigured)closed.append(button(a.name+' の設定',()=>openBudgetTab('accounts',{account:a.id})));}
  const flow=section('今月の収支（利用日基準）',extra);metric(flow,'収入',summary.income);metric(flow,'支出',summary.expense);
@@ -1635,7 +1636,140 @@ function ruleForm(r){modal(r?'固定費を編集':'固定費を追加');const f=
  }
  term.onchange=first.oninput=total.oninput=termFields;termFields();
  saveForm(f,'固定費を保存','rule.save',()=>({schedule:cadence(),term:{kind:term.value,...(term.value==='end'?{endMonth:end.value}:term.value==='installments'?{firstMonth:first.value,total:Number(total.value),priorPaid:Number(prior.value)}:{})},id:r?.id||crypto.randomUUID(),name:name.value,amount:amount(n),payment:payment.value,day:Number(date.value),variable:kind.value==='variable',...category.read(),person:person.value,enabled:enabled.checked}));dialog.append(f);}
+function provisionalCardForm(cardId){
+ modal('カード利用を仮登録');
+ const form=el('form');
+ const card=select(form,'カード',data.cards.filter(c=>['pink','visa'].includes(c.id)).map(c=>[c.id,c.name]),cardId||'pink');
+ const date=field(form,'利用日','date',today,true);
+ date.max=today;
+ if(data.startDate)date.min=data.startDate;
+ const value=field(form,'利用額（円）','number','',true);
+ value.min=1;
+ const merchant=field(form,'店名','text','',true);
+ merchant.maxLength=500;
+ saveForm(form,'仮登録する','card.provisional',()=>({
+  id:crypto.randomUUID(),payment:card.value,date:date.value,amount:amount(value),merchant:merchant.value,
+ }));
+ dialog.append(form);
+}
+
+function cardFundingAction(item){
+ const {kind,id}=item;
+ const bill=data.bills.find(record=>record.id===id);
+ const card=data.cards.find(record=>record.id===id);
+ const entry=data.entries.find(record=>record.id===id);
+ const fixed=data.plans.find(record=>record.id===id);
+ const cash=(data.cashPlans||[]).find(record=>record.id===id);
+ if(kind==='purchase')return button('購入予定を確認',()=>openBudgetTab('purchases'));
+ if(kind==='reserve')return button('確保額を設定',()=>fundsForm(id));
+ if(kind==='account')return button('口座を確認',()=>openBudgetTab('accounts',{account:id}));
+ if(kind==='bill'&&bill)return button('請求額を確認',()=>billForm(bill));
+ if(kind==='card'&&card)return button('カード設定',()=>cardForm(card));
+ if(kind==='entry'&&entry)return entry.csvBilling?.status==='pending'?
+  button('請求月を確認',()=>csvBillingForm(entry)):editEntryButton(entry);
+ if(kind==='savings'||kind==='saving')return button('積立を確認',()=>openBudgetTab('savings'));
+ if(kind==='incomeSettings')return button('収入設定',()=>incomeOutlookForm());
+ if((kind==='income'||kind==='transfer')&&cash)return button('予定を確認',()=>cashPlanDetail(cash));
+ if(kind==='plan'&&fixed)return button('支払予定を確認',()=>{modal(fixed.name);planRow(dialog,fixed);});
+ if(kind==='bill'||kind==='card'||kind==='entry')return button('利用明細CSVを確認',csvImportForm);
+ return button('予定を確認',()=>openBudgetTab('plans'));
+}
+
+function renderCardFunding(host){
+ const view=summary.cardAvailability;
+ if(!view)return;
+ host.classList.add('budget-card-funding');
+ const tools=el('div',undefined,'card-funding-tools');
+ const selectMonth=select(tools,'利用する月',[[0,'今月'],[1,'翌月']],String(cardUseMonth));
+ const shortcut=button('利用を仮登録',()=>provisionalCardForm(),'primary');
+ tools.append(shortcut);
+ host.append(tools);
+ const body=el('div');
+ host.append(body);
+ let expanded=false;
+ const draw=()=>{
+  body.replaceChildren();
+  const scenario=view.scenarios[cardUseMonth];
+  const allowed=scenario.options.filter(item=>item.eligible&&scenario.usable>0);
+  const display=scenario.usable===null?'算出不可／要確認':yen(scenario.usable);
+  const result=el('div',undefined,'budget-result');
+  body.append(result);
+  const calc=details(body,'計算根拠・確認事項'+(view.issues.length?'（'+view.issues.length+'件）':''));
+  calc.open=expanded;
+  calc.ontoggle=()=>{expanded=calc.open;};
+  metric(result,'PINK6464・VISA6325 共通の使用可能額',scenario.usable,{display,
+   state:scenario.usable===null?'要確認':view.shortage?'不足':scenario.usable===0?'追加利用を保留':'現残高で準備できる額',detail:calc});
+  if(scenario.provisional!==null&&(scenario.usable===null||scenario.provisional!==scenario.usable)){
+   metric(result,'登録済み予定を反映した暫定額',scenario.provisional,{state:'入金・振替を確認'});
+  }
+  if(view.shortage>0)result.append(el('p','追加利用前に資金準備が必要です。','notice'));
+  else if(scenario.conditional)result.append(el('p','予定の入金・振替が実行されるまで、追加利用の原資にできません。','notice'));
+  if(allowed.length)result.append(el('p',allowed.length===2?'どちらのカードでも、2枚の追加利用合計をこの金額以内に。':
+   view.cardData.find(card=>card.id===allowed[0].id).name+'の利用に限ります。','muted'));
+  body.append(el('p','2枚の利用済み合計 '+yen(scenario.totals.used)+' ／ うち未確定・仮登録 '+yen(scenario.totals.unconfirmed),'muted'));
+  const table=recordTable(body,[['カード','title'],['利用日と引落見込','date'],['利用済み','money'],['未確定・仮登録','money'],['追加利用','status']],
+   {classes:'responsive-records'});
+  for(const option of scenario.options){
+   const card=view.cardData.find(item=>item.id===option.id);
+   const cycle=option.valid?scenario.date+' → '+option.month+'請求／'+option.dueDate+'引落見込・'+payName(option.accountId):'利用日 '+scenario.date+' ／ 引落設定を確認';
+   recordRow(table,[button(card.name,()=>{const detail=document.getElementById('card-bills-'+card.id);detail.open=true;detail.scrollIntoView({block:'nearest'});},'value-detail'),
+    cycle,yen(option.used.used),yen(option.used.unconfirmed),allowed.includes(option)?'共通枠で利用可':scenario.usable===null?'要確認':'保留']);
+   const bills=details(body,card.name+' の請求・仮登録を確認');
+   if(option.valid){
+    const r=row(bills,'追加利用前の引落日残高見込',yen(option.beforeIncome),option.dueDate+' ／ 引落・出金反映後、同日の入金前');
+    if(option.reserved>0)r.append(el('small','この口座で確保する積立 '+yen(option.reserved),'muted'));
+    r.append(button('口座の資金繰りを見る',()=>openBudgetTab('funding')));
+   }
+   bills.id='card-bills-'+card.id;
+   for(const item of card.bills){
+    const r=row(bills,item.month+'請求',item.confirmed==null?(item.projected==null?'未確認':yen(item.projected)+'（暫定）'):yen(item.confirmed),
+     item.dueDate+' ／ '+(item.accountId?payName(item.accountId):'口座未設定')+' ／ '+(item.status==='confirmed'?'引落済み':item.confirmed==null?'請求未確定':'請求額確定'));
+    r.append(cardFundingAction({kind:'bill',id:item.id}));
+   }
+   for(const entry of card.unsettled){
+    const r=row(bills,entry.name,yen(entry.amount),entry.date+' ／ '+(entry.billing?.status==='pending'?'請求月未確定':'仮登録・引落見込 '+(entry.dueDate||'未確認')));
+    r.append(cardFundingAction({kind:'entry',id:entry.id}));
+   }
+   if(!card.bills.length&&!card.unsettled.length)bills.append(el('p','対象期間に登録済みの請求・仮登録はありません。','muted'));
+  }
+  calc.append(el('p','基準日 '+view.asOf+' ／ 対象期間 '+view.through+' 末まで。引落日とその後の残高が足りる範囲で、家計全体の確保額も残します。','muted'),
+   el('p','未入金の収入・未実行の振替入金・未回収の立替金は、使用可能額の原資に含めません。振替予定は移動元で確保します。同日の引落は入金より先に計算します。','muted'));
+  if(view.householdShortfall>0)metric(calc,'家計全体の不足（登録予定による見込）',view.householdShortfall);
+  for(const item of scenario.shortages){
+   const r=row(calc,item.date+' '+payName(item.id),yen(item.total)+'不足',item.related.filter(record=>record.from===item.id).map(record=>record.name).join('・'));
+   r.append(button('資金準備の内訳',()=>openBudgetTab('funding')));
+  }
+  for(const issue of view.issues){
+   const r=row(calc,issue.name,issue.amount==null?'':yen(issue.amount),issue.message);
+   r.append(cardFundingAction(issue));
+  }
+  const balances=details(calc,'基準日の残高・確保額');
+  for(const account of view.opening)metric(balances,payName(account.id),account.balance);
+  for(const reserve of view.months){
+   const r=row(balances,monthLabel(reserve.month),'生活費 '+yen(reserve.living),'繰越確保 '+yen(reserve.carry));
+   for(const goal of reserve.goals)metric(r,goal.name,goal.amount);
+   r.append(button('生活費・繰越確保を確認',()=>fundsForm(reserve.month)));
+  }
+  balances.append(el('small','同じ積立・用途は一度だけ確保します。月別の生活費は合算し、繰越確保は期間内の最大額を使います。','muted'));
+  metric(balances,'利用可能額から除く生活費・繰越・その他の確保額',view.budgetReserve);
+  metric(balances,'目的別積立の確保済み金額',view.savings.held);
+  for(const plan of view.savings.plans)row(balances,plan.name,yen(plan.amount),plan.date+' ／ 確保予定');
+  balances.append(button('積立を確認',()=>openBudgetTab('savings')));
+  const schedule=details(calc,'入出金・カード引落・購入予定');
+  for(const item of view.schedule){
+   const label=item.kind==='income'?'入金予定':item.kind==='transfer'?'資金移動予定':item.kind==='bill'?'カード引落':item.source==='purchase'?'購入予定':'支払予定';
+   const r=row(schedule,item.date+' '+item.name,item.unknown?'金額未確認':yen(item.amount),[label,item.from?payName(item.from):'',item.to?payName(item.to):'',item.uncertain?'暫定':''].filter(Boolean).join(' ／ '));
+   r.append(cardFundingAction({...item,kind:item.source||item.kind}));
+  }
+  const budget=details(calc,'給与・手当の生活予算上の内訳');
+  nextCardBudget(budget);
+ };
+ selectMonth.onchange=()=>{cardUseMonth=Number(selectMonth.value);draw();};
+ draw();
+}
+
 function cardsPage(){
+ renderCardFunding(section('家計としてあと使えるカード額'));
  section('楽天カードCSV').append(button('利用明細CSVを取り込む',csvImportForm,'primary'));
  for(const c of summary.cards){const s=section(c.name);cardPurchasePlans(s,c);s.append(button('利用額の合計を登録',()=>cardEstimateForm(c),'primary'));metric(s,'現在の未払金',c.balance===null?null:Math.max(0,c.balance));if(c.balance<0)metric(s,'過払・返金などのカード残高',-c.balance);s.append(el('p',c.accountId?'引落口座：'+payName(c.accountId)+' ／ '+c.closingDay+'日締め・'+c.monthOffset+'か月後の'+c.paymentDay+'日払い':'締め日・支払日・引落口座は未設定','muted'),button('カード設定',()=>cardForm(c)));if(c.opening>0){const allocated=data.bills.filter(b=>b.cardId===c.id).reduce((n,b)=>n+(b.openingAllocation||0),0);s.append(el('p','開始時未払金のうち請求月に未割当：'+yen(c.opening-allocated)+'。最初の請求予定で割り当ててください。','notice'));}const unresolved=data.entries.filter(e=>!e.void&&e.payment===c.id&&e.csvBilling?.status==='pending');if(unresolved.length){metric(s,'請求月が未確定の利用分',unresolved.filter(e=>e.ledgerIncluded).reduce((n,e)=>n+(e.type==='refund'?-e.amount:e.amount),0));s.append(el('p','残高管理開始日以降の利用は未払金に含みます。請求月を確認すると、対象月の引落見込に表示します。','notice'));const pending=details(s,'翌月以降・請求月の確認待ち '+unresolved.length+'件');for(const e of unresolved){const r=row(pending,e.memo,yen(e.amount),e.date+' ／ '+e.csvBilling.earliestMonth+'以降・請求月未確定'+(!e.ledgerIncluded?' ／ 開始前の履歴':''));r.append(button('請求月を設定',()=>csvBillingForm(e)));}}const historical=data.entries.filter(e=>!e.void&&e.csvImported&&!e.ledgerIncluded&&e.payment===c.id&&data.startDate&&e.date<data.startDate);if(historical.length)s.append(button('開始日前のCSV明細の請求月を確認・変更',()=>historicalCsvBillingForm(historical)));const charges=details(s,'カードで払う固定費（利用登録）');for(const p of data.plans.filter(p=>p.payment===c.id&&p.status==='planned')){const r=planRow(charges,p);r.append(el('small','利用登録待ち（未発生・未確認）','muted'));}for(const p of data.plans.filter(p=>p.payment===c.id&&p.status==='confirmed')){
  const charge=summary.cardCharges?.[p.id];
@@ -1655,9 +1789,10 @@ function cardStatement(host,card){
   const table=recordTable(list,[['利用日','date'],['利用先・内容','title'],['金額','money'],['分類','category'],
    ['対象者','person'],['請求月','status'],['操作','action']],{classes:'responsive-records'});
   for(const e of entries){
+   const provisional=e.cardProvisional&&!Object.values(data.csvImports||{}).includes(e.id);
    const billing=e.csvBilling?.status==='pending'?'未確定':e.csvBilling?.month||e.dueDate?.slice(0,7)||'未設定';
    recordRow(table,[dateCell(e.date),entryTitle(e),yen(e.type==='refund'?-e.amount:e.amount),entryClassification(e),
-    entryPeople(e),billing,recordActions(editEntryButton(e))]);
+    entryPeople(e),provisional?'仮登録・引落見込 '+billing:billing,recordActions(editEntryButton(e))]);
   }
  };
  panel.open=cardStatementMonths.has(card.id);
@@ -2245,8 +2380,7 @@ function purchaseListMetrics(host){
  if(p.unknown)panel.append(el('p','金額未定 '+p.unknown+'件（合計に含まれません）','notice'));
  metric(panel,'今月の繰越見込：登録済み分のみ',summary.funds.currentAllowance);
  metric(panel,'今月の繰越見込：購入予定も考慮',p.cashAfter,{display:p.cashAfter===null?'算出不可／要確認':yen(p.cashAfter)});
- metric(panel,monthLabel(summary.cardBudget.month)+' カード使用可能額：登録済み分のみ',summary.cardBudget.usable);
- metric(panel,monthLabel(summary.cardBudget.month)+' カード使用可能額：購入予定も考慮',p.cardAfter,{display:p.cardAfter===null?'算出不可／要確認':yen(p.cardAfter)});
+ panel.append(button('購入予定を含むカード使用可能額',()=>openBudgetTab('cards')));
  if(p.cashBlock||p.cardBlock)panel.append(el('p','金額・日付・支払元の未設定、または明細との照合待ちがあります。確認後に見込を表示します。','notice'));
  panel.append(el('p','購入予定は残高や確定支出を変更しません。対象月に該当する未反映分のみを差し引く試算です。保留も含みます。','muted'),button('購入予定リストを開く',()=>openBudgetTab('purchases')));
 }
@@ -2361,7 +2495,7 @@ function settingsPage(){calendarSettings();const s=section('利用開始・保�
  });
  categories.append(cf);
  classificationSettingsPage();
- const audit=section('変更履歴');audit.append(button('最近の操作を確認',async()=>{const rows=await request('/audit');modal('変更履歴');for(const op of rows)row(dialog,op.created_at,({'entry.add':'取引の登録','entry.edit':'取引の編集','entry.void':'取引の取消','transfer':'口座振替','transfer.undo':'振替の取消','start':'開始残高の設定','account.adjust':'残高調整','plans.confirm':'固定費の引落確認','payments.confirm':'引落の一括確認','bill.confirm':'カード引落確認','bill.estimate':'カード利用額の登録','bill.reconcile':'カード利用額と明細の照合','cashflow.funds':'生活費・確保額の設定','bill.undo':'カード引落取消','plan.undo':'固定費引落取消','rule.save':'固定費の設定','plans.generate':'毎月の予定作成','plan.add':'単発の引落予定を登録','import':'旧データの取り込み','csv.import':'カードCSVの取り込み','classification.migrate':'カテゴリ体系の移行','classification.entries':'明細の一括分類','classification.people':'対象者の変更','classification.merchant':'自動分類ルールの変更','advance.settle':'立替精算','advance.settlement.undo':'立替精算の取消','savings.allocate':'目的別積立','csv.billing.assign':'カード利用の請求月確認','fixed.import':'旧固定費の引き継ぎ'}[op.command_type]||'設定の更新'),'版 '+op.before_revision+' → '+op.after_revision);}));}
+ const audit=section('変更履歴');audit.append(button('最近の操作を確認',async()=>{const rows=await request('/audit');modal('変更履歴');for(const op of rows)row(dialog,op.created_at,({'card.provisional':'カード利用の仮登録','entry.add':'取引の登録','entry.edit':'取引の編集','entry.void':'取引の取消','transfer':'口座振替','transfer.undo':'振替の取消','start':'開始残高の設定','account.adjust':'残高調整','plans.confirm':'固定費の引落確認','payments.confirm':'引落の一括確認','bill.confirm':'カード引落確認','bill.estimate':'カード利用額の登録','bill.reconcile':'カード利用額と明細の照合','cashflow.funds':'生活費・確保額の設定','bill.undo':'カード引落取消','plan.undo':'固定費引落取消','rule.save':'固定費の設定','plans.generate':'毎月の予定作成','plan.add':'単発の引落予定を登録','import':'旧データの取り込み','csv.import':'カードCSVの取り込み','classification.migrate':'カテゴリ体系の移行','classification.entries':'明細の一括分類','classification.people':'対象者の変更','classification.merchant':'自動分類ルールの変更','advance.settle':'立替精算','advance.settlement.undo':'立替精算の取消','savings.allocate':'目的別積立','csv.billing.assign':'カード利用の請求月確認','fixed.import':'旧固定費の引き継ぎ'}[op.command_type]||'設定の更新'),'版 '+op.before_revision+' → '+op.after_revision);}));}
 $('quick-add').onclick=()=>{if(data)entryForm();};
 let checking=false;async function checkSession(){if(checking||!userId)return;checking=true;try{const fresh=await request();if(fresh.userId!==userId){closePrivate();userId='';inMemoryPending=null;await load();}}catch(e){error(e);}finally{checking=false;}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkSession();});globalThis.addEventListener('pageshow',()=>checkSession());
@@ -2620,7 +2754,7 @@ function csvImportForm(){
     exception.append(el('p','同日・同額の明細、または同月・同額の固定費があります。別の利用か確認してください。','muted'));
     action=select(exception,'この明細の扱い',[
      ['','選択してください'],
-     ...item.candidates.map(e=>['match:'+e.id,'既存明細に対応付け：'+(e.merchant||e.memo||e.date)]),
+     ...item.candidates.map(e=>['match:'+e.id,(e.cardProvisional?'仮登録に対応付け':'既存明細に対応付け')+'：'+[e.merchant||e.memo||e.date,e.date,yen(e.amount),e.counterparty].filter(Boolean).join(' ／ ')]),
      ...item.pendingCandidates.map(e=>['pending:'+e.id,
       '請求月未確定の明細に対応付け：'+[e.merchant||e.memo||e.date,e.splits[0]?.category,e.splits[0]?.person,e.counterparty].filter(Boolean).join(' ／ ')]),
      ...item.plans.map(p=>['plan:'+p.id,'固定費に対応付け：'+p.name]),

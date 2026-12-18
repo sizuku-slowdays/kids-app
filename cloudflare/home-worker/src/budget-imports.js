@@ -88,7 +88,7 @@ export function importCardRows(s,d,{cleanEntry,activeEntry,businessDate,monthDat
   if(row.action==='match'){
    const match=candidates.find(e=>e.id===row.entryId);
    requireValue(match&&!matched.has(match.id)&&(!used.includes(match.id)||row.autoMatch===true&&merchantKey(match.merchant||match.memo)===merchantKey(row.merchant)),'対応する手入力の明細を確認してください');
-   if(row.autoMatch===true)requireValue(merchantKey(match.merchant||match.memo)===merchantKey(row.merchant),'店名が一致しません');
+   if(row.autoMatch===true)requireValue((!match.cardProvisional||used.includes(match.id))&&merchantKey(match.merchant||match.memo)===merchantKey(row.merchant),'仮登録の照合を確認してください');
    matched.add(match.id);
    const resolvesPending=match.csvBilling?.status==='pending'&&billing?.status==='confirmed';
    if(resolvesPending)assignCardBilling(s,{entryId:match.id,month:billing.month,confirm:true},{monthDate,businessDate,ensureMonth});

@@ -62,7 +62,7 @@ function collectReviews(state, accounts, cards, funds, savings, selected, reserv
 
 // Forecast book balances and protected balances in parallel. Internal transfers are two account
 // movements, but cancel out for the household. Earlier projected income is available only after its date.
-export function fundingView(state, accounts, cards, funds, savings, monthAccounts, today, selected, through) {
+export function fundingView(state, accounts, cards, funds, savings, monthAccounts, today, selected, through, options = {}) {
  const current = today.slice(0, 7);
  const historical = selected < current;
  const adjusted = accounts.filter(a => a.balance !== null);
@@ -96,6 +96,15 @@ export function fundingView(state, accounts, cards, funds, savings, monthAccount
  let householdBalance = adjusted.reduce((n,a) => n + a.balance,0);
  let savingsReserve = adjusted.reduce((n,a) => n+(savings.holdings[a.id]||0),0);
  let householdShortfall = 0;
+ let householdRoom = Infinity, householdRoomWithIncome = Infinity, expectedIncome = 0;
+ const protectedMonths = options.monthlyReserves || [];
+ const savingsNames = new Set([...savings.goals.map(goal=>goal.name),...savings.legacy.map(goal=>goal.purpose)]);
+ const goals = new Map();
+ for(const month of protectedMonths)for(const goal of month.goals){
+  if(!savingsNames.has(goal.name))goals.set(goal.name,Math.max(goals.get(goal.name)||0,goal.amount));
+ }
+ const reserveBudget=protectedMonths.reduce((total,month)=>total+(month.living||0),0)+
+  Math.max(0,...protectedMonths.map(month=>month.carry||0))+[...goals.values()].reduce((a,b)=>a+b,0);
  const householdByDate = new Map();
  for (const [date, moves] of dated) {
   const visibleMonth = date.slice(0,7) <= selected;
@@ -108,7 +117,12 @@ export function fundingView(state, accounts, cards, funds, savings, monthAccount
    savingsReserve + savings.unassigned + budgetReserve +
    amountOf(savingsPlans.filter(p=>!known.has(p.accountId)&&p.date<=date)) - householdBeforeCredit);
   householdByDate.set(date,householdBeforeCredit - savingsReserve - householdReserve);
-  householdBalance = householdBeforeCredit + amountOf(externalCredits);
+  const room = householdBeforeCredit - savingsReserve - savings.unassigned - reserveBudget -
+   amountOf(savingsPlans.filter(p=>!known.has(p.accountId)&&p.date<=date));
+  householdRoom=Math.min(householdRoom,room);
+  householdRoomWithIncome=Math.min(householdRoomWithIncome,room+expectedIncome);
+  expectedIncome+=amountOf(externalCredits);
+  householdBalance = householdBeforeCredit + (options.prefunded?0:amountOf(externalCredits));
   for (const [id, projection] of projections) {
    const related = moves.filter(row => row.from===id || row.to===id);
    const outgoing = related.filter(row => row.from===id && row.kind!=='saving');
@@ -116,7 +130,7 @@ export function fundingView(state, accounts, cards, funds, savings, monthAccount
    projection.reserved += amountOf(related.filter(row => row.kind==='saving'));
    const start = projection.balance;
    const beforeIncome = start - amountOf(outgoing);
-   projection.balance = beforeIncome + amountOf(incoming);
+   projection.balance = beforeIncome + (options.prefunded?0:amountOf(incoming));
    projection.days.push({date,start,beforeIncome,balance:projection.balance,reserved:projection.reserved,
     room:beforeIncome-projection.reserved,outgoing,incoming,related});
   }
@@ -186,6 +200,7 @@ export function fundingView(state, accounts, cards, funds, savings, monthAccount
  const registeredFree=historical||monthEnd===null?null:Math.max(0,monthEnd-reservedAtClosing);
  return {historical,selected,through,accounts:balances,deadlines:selectedDeadlines,
   prior:historical?[]:deadlines.filter(row=>row.date.slice(0,7)<selected),
+  ...(options.prefunded&&{householdRoom,householdRoomWithIncome,reserveBudget}),
   monthEnd,householdShortfall:historical||!known.size?null:householdShortfall,
   transferable:selectedDeadlines.reduce((n,item)=>n+amountOf(item.donors),0),
   unassignedReserve:householdReserve,plannedSavings,registeredFree,free:provisional?null:registeredFree,provisional,reviews};

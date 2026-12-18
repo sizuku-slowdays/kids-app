@@ -112,13 +112,14 @@ export function matchCsvRows(state,card,rows,{automatic=false,statementMonth}={}
   const eligible=csvCandidates(state,card,row).filter(e=>!reserved.has(e.id)&&merchantKey(e.merchant||e.memo)===merchantKey(row.merchant));
   const pending=eligible.filter(e=>imported.has(e.id)&&e.csvBilling?.status==='pending');
   const manual=eligible.filter(e=>!imported.has(e.id));
+  const provisional=manual.some(entry=>entry.cardProvisional);
   const count=remaining.get(row.canonical)||0;
   // When a payment-method label changes, pair an entire identical group in
   // occurrence order. An incomplete group needs a choice to preserve which
   // entry's classification and advance information belongs to the bill.
   const resolves=pending.length>0&&pending.length<=count&&!manual.length&&
    pending.every(entry=>canConfirmPending(entry,row,statementMonth));
-  const entry=automatic?(resolves?pending[0]:!pending.length?manual[0]:null):eligible.find(e=>imported.has(e.id))||eligible[0];
+  const entry=automatic?(resolves?pending[0]:!pending.length&&!provisional?manual[0]:null):eligible.find(e=>imported.has(e.id))||eligible[0];
   if(automatic)remaining.set(row.canonical,count-1);
   if(entry){reserved.add(entry.id);result.set(row.key,{id:entry.id,registered:imported.has(entry.id),updateBilling:pending.includes(entry)});}
  }

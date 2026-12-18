@@ -24,11 +24,11 @@ const sum = items => items.reduce((total, item) => total + item.amount, 0);
 const signedAmount = entry => ['refund','recovery','income'].includes(entry.type) ? -entry.amount : entry.amount;
 const entrySignature = entry => JSON.stringify([entry.date, entry.amount, entry.type]);
 
-export function billEvidence(state, bill, cardDue) {
+export function billEvidence(state, bill, cardDue, cycle) {
  const card = state.cards.find(item => item.id === bill.cardId);
  const entries = state.entries.filter(entry => {
   if (entry.void || entry.payment !== bill.cardId || entry.csvBilling?.status === 'pending') return false;
-  if (entry.ledgerIncluded) return entry.dueDate?.slice(0, 7) === bill.month;
+  if (entry.ledgerIncluded) return (cycle?cycle.entryMonth(entry,card):entry.dueDate?.slice(0,7))===bill.month;
   return state.startDate && bill.dueDate >= state.startDate && entry.csvImported &&
     entry.date < state.startDate && entry.csvBilling?.month === bill.month;
  }).map(entry => ({
@@ -36,7 +36,8 @@ export function billEvidence(state, bill, cardDue) {
   name: entry.merchant || entry.memo || 'カード利用'
  }));
  const plans = state.plans.filter(plan => plan.status === 'planned' && plan.payment === card.id &&
-  cardDue(card, plan.manualDue ? plan.dueDate : plan.nominalDate, state.holidays)?.slice(0, 7) === bill.month
+  (cycle?cycle.planMonth(card,plan.manualDue?plan.dueDate:plan.nominalDate):
+   cardDue(card,plan.manualDue?plan.dueDate:plan.nominalDate,state.holidays)?.slice(0,7))===bill.month
  ).map(plan => {
   const date=plan.manualDue?plan.dueDate:plan.nominalDate;
   const newSchedule=state.rules.find(rule=>rule.id===plan.ruleId)?.schedule;
@@ -313,7 +314,7 @@ export function forecastFunds(state, accounts, cards, asOf, missing, availablePl
   if (entry.void) return [];
   const card = cards.find(item => item.id === entry.payment);
   if (!card) return [];
-  const month = entry.ledgerIncluded ? entry.dueDate?.slice(0,7) :
+  const month = entry.ledgerIncluded ? card.bills.find(bill=>bill.forecast?.entries.some(item=>item.id===entry.id))?.month||entry.dueDate?.slice(0,7) :
     entry.csvImported && state.startDate && entry.csvBilling?.month >= state.startDate.slice(0,7) ? entry.csvBilling.month : null;
   return month && !card.bills.some(bill => bill.month === month && bill.status !== 'cancelled') ? [month] : [];
  });

@@ -4,9 +4,10 @@ import {replayBudgetAudit} from '../../../scripts/replay-budget-audit.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {readFile,readdir} from 'node:fs/promises';import {createHash} from 'node:crypto';import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 test('budget private API isolates users, atomically retries commands and keeps immutable history',async t=>{
  const mf=new Miniflare(convertV4MiniflareOptions({name:'budget-private-test',modules:true,scriptPath:new URL('../.wrangler/test-build/index.js',import.meta.url).pathname,compatibilityDate:'2026-10-01',compatibilityFlags:['nodejs_compat'],d1Databases:{DB:'budget-private-test',LEGACY_DB:'budget-private-legacy-test'},serviceBindings:{ASSETS:async request=>{
-  if(new URL(request.url).pathname.endsWith('/purchase-list.js'))return new Response(await readFile(new URL('../public/apps/household-budget/purchase-list.js',import.meta.url),'utf8'),{headers:{'Content-Type':'text/javascript'}});
-  if(!new URL(request.url).pathname.endsWith('/transactions.js'))return new Response('asset');
-  return new Response(await readFile(new URL('../public/apps/household-budget/transactions.js',import.meta.url),'utf8'),{headers:{'Content-Type':'text/javascript'}});
+  const file=new URL(request.url).pathname.split('/').at(-1);
+  if(!['transactions.js','purchase-list.js','home-view.js'].includes(file))return new Response('asset');
+  return new Response(await readFile(new URL('../public/apps/household-budget/'+file,import.meta.url),'utf8'),
+   {headers:{'Content-Type':'text/javascript'}});
  }}}));
  try{const db=await mf.getD1Database('DB'),now=Math.floor(Date.now()/1000),tokens={};for(const f of(await readdir(new URL('../migrations/',import.meta.url))).filter(f=>f.endsWith('.sql')).sort()){const sql=(await readFile(new URL('../migrations/'+f,import.meta.url),'utf8')).replace(/^--.*$/gm,'');for(const statement of sql.match(/\s*CREATE TRIGGER[\s\S]*?\nEND;|[^;]+;/g)||[])await db.prepare(statement).run();}
  assert.equal((await db.prepare("SELECT COUNT(*) n FROM personal_app_access WHERE app_id='household-budget'").first()).n,0);
@@ -15,14 +16,16 @@ test('budget private API isolates users, atomically retries commands and keeps i
  let n=0;const post=async(type,data={},eventId='synthetic-command-'+(++n),extra={})=>call('/command','owner',{eventId,command:{type,data}},extra);
  let state=await get();const date=state.today;
  await t.test('anonymous, family and child accounts cannot read data, assets, audit or exports',async()=>{assert.equal((await call('','anonymous')).status,401);for(const who of ['family','child']){assert.equal((await call('',who)).status,403);assert.equal((await call('/export',who)).status,403);assert.equal((await call('/audit',who)).status,403);const r=await mf.dispatchFetch('https://cetus.fun/wagaya/apps/household-budget/',{headers:{Cookie:'__Host-home_session='+tokens[who]}});assert.equal(r.status,403);}assert.equal((await post('account.add',{id:'x',name:'x',kind:'bank'},undefined,{'X-Budget-User':'other'})).status,409);});
- await t.test('The unified-list module is served to the owner through the protected household-budget route',async()=>{
-  const url='https://cetus.fun/wagaya/apps/household-budget/transactions.js?v=20261214-step03a';
-  for(const [who,status] of [['owner',200],['family',403],['child',403],['anonymous',303]]){
-   const res=await mf.dispatchFetch(url,{headers:{Cookie:'__Host-home_session='+(tokens[who]||'')},redirect:'manual'});
-   assert.equal(res.status,status);
-   if(who==='owner'){
-    assert.match(res.headers.get('Content-Type'),/javascript/);
-    assert.match(await res.text(),/export function budgetTransactions/);
+ await t.test('The unified-list and home modules use the protected household-budget route',async()=>{
+  for(const [file,exported] of [['transactions.js','budgetTransactions'],['home-view.js','budgetHomeView']]){
+   const url='https://cetus.fun/wagaya/apps/household-budget/'+file+'?v=step10';
+   for(const [who,status] of [['owner',200],['family',403],['child',403],['anonymous',303]]){
+    const res=await mf.dispatchFetch(url,{headers:{Cookie:'__Host-home_session='+(tokens[who]||'')},redirect:'manual'});
+    assert.equal(res.status,status);
+    if(who==='owner'){
+     assert.match(res.headers.get('Content-Type'),/javascript/);
+     assert.ok((await res.text()).includes('export function '+exported));
+    }
    }
   }
  });

@@ -267,3 +267,9 @@ HOME 88e05a2bで口座画面に旧銀行引落の確認・反映を追加。元�
 ### 2026-11-28 おせっかい通知の統合
 
 旧ママ通知センター（mainのkanriapp/notification-center.html）とHOME通知画面におせっかい設定を同一画面内で表示。子ども側はHOMEのお誘いを維持。
+
+
+## 2026-12-18 ポルティア料理手帖
+
+- URL： https://cetus.fun/kids-app/portia-recipes.html
+- main / `kids-app/portia-recipes.html`。キッズアプリ「ゲーム・便利」一覧からアクセス。公開静的HTML、66件（アック専用6件含む）。料理名／食材・設備・効果・調理済みで絞り込み。GitHubへの追加版、本番Pages配信は別途確認。

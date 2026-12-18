@@ -150,3 +150,8 @@ mainの家計簿メニューに本人専用口座管理 `/wagaya/apps/household-
 ### 2026-11-28 おせっかい通知の統合
 
 旧ローカル f66b733 のHOME用0029 migrationと通知Worker既存Cron連携を最新HOMEへ復元。DB/既存Binding/Cronの変更は追加migrationのみ。通知Workerは手動デプロイ要。
+
+
+## 2026-12-18 ポルティア料理手帖
+
+静的HTMLのみ。Worker・D1・R2・API・認証を追加・変更しない。調理チェックの保存先は端末ブラウザのlocalStorage。

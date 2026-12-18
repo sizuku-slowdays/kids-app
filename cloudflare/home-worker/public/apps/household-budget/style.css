@@ -477,3 +477,72 @@ nav button:nth-child(9)::before{content:'▥'}nav button:nth-child(10)::before{c
  .annual-table tr > :first-child { width: 8.5rem; max-width: 8.5rem; overflow-wrap: anywhere; }
  .annual-table .annual-value, .annual-table .annual-toggle { min-height: 2.15rem; }
 }
+
+#nav { grid-template-columns: repeat(9,minmax(0,1fr)); }
+.budget-nav-more { margin: 0; position: relative; min-width: 0; text-align: center; }
+.budget-nav-more > summary { font-size: .84rem; padding: 0 .25rem; min-height: 38px; align-content: center; white-space: nowrap; }
+.budget-nav-menu, .home-action-menu {
+ display: grid; gap: .25rem; position: absolute; inset-inline-end: 0; top: 100%; z-index: 4;
+ width: max-content; max-width: min(19rem,88vw); min-width: 9rem; padding: .4rem;
+ background: var(--paper); border: 1px solid var(--line); border-radius: .65rem; box-shadow: 0 6px 16px #40213720;
+}
+#nav .budget-nav-menu > button { align-items: start; padding-inline: .5rem; }
+.home-board { display: grid; min-width: 0; gap: .53rem; }
+#app.budget-home-layout .home-board > section, .home-board > .home-extras {
+ min-width: 0; margin: 0; padding: .65rem .75rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--paper);
+}
+#app.budget-home-layout .home-board h2 { margin: 0 0 .35rem; font-size: 1rem; }
+.home-toolbar { grid-column: 1/-1; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.home-toolbar strong { margin-inline-end: auto; }
+.home-period, .home-actions { display: flex; align-items: center; gap: .25rem; }
+.home-toolbar button, .home-actions > details > summary { min-height: 2.1rem; padding: .18rem .48rem; border-radius: .45rem; font-size: .84rem; }
+.home-period button[aria-pressed=true] { background: var(--accent-soft); border-color: #d0a2b7; font-weight: 700; }
+.home-actions > details { position: relative; margin: 0; }
+.home-actions > details > summary { border: 1px solid var(--line); align-content: center; padding-inline: .5rem; }
+.home-board .home-value, .home-board .home-next-payment {
+ display: flex; align-items: center; justify-content: space-between; gap: .4rem; border-bottom: 1px solid var(--line);
+ min-width: 0; padding: .18rem 0; font-size: .86rem; margin: 0;
+}
+.home-board .home-value:last-child { border-bottom: 0; }
+.home-board .value-detail { min-height: 1.85rem; padding: .08rem .25rem; font-variant-numeric: tabular-nums; text-align: end; overflow-wrap: anywhere; }
+.home-board h2 + .budget-result, .home-card-room .budget-result { margin: 0; padding: .4rem .52rem; }
+.home-card-room .budget-result > .metric:first-of-type .value-detail { font-weight: 800; font-size: clamp(1.05rem,2vw,1.7rem); }
+.home-card-review { display: block; font-weight: 650; }
+.home-board .home-link { min-height: 1.9rem; padding: .18rem .35rem; margin-top: .25rem; font-size: .82rem; }
+.home-board .notice { margin: .24rem 0; font-size: .82rem; padding: .26rem .42rem; }
+.home-board .muted, .home-board small { font-size: .77rem; }
+.home-board .budget-table { table-layout: fixed; font-size: .8rem; }
+.home-board .budget-table th, .home-board .budget-table td { padding: .25rem; white-space: normal; }
+.home-deadline { display: flex; gap: .45rem; justify-content: space-between; align-items: center; }
+.home-deadline .record-stack { min-width: 0; font-size: .84rem; }
+.home-deadline .record-stack small { overflow-wrap: anywhere; }
+.home-deadline .value-detail { flex: 0 0 auto; max-width: 44%; }
+.home-board .home-card-table th:last-child { width: 44%; }
+.home-board .budget-table .cell-money, .home-board .budget-table .cell-balance { font-variant-numeric: tabular-nums; text-align: end; }
+.home-board .home-account-headline { margin-bottom: .3rem; }
+.home-board .home-extras { grid-column: 1/-1; }
+@media (min-width: 1000px) {
+ .home-board { grid-template-columns: repeat(3,minmax(0,1fr)); align-items: start; }
+}
+@media (max-width: 700px) {
+ #nav { grid-template-columns: repeat(5,minmax(0,1fr)); }
+ .budget-nav-more > summary { min-height: 42px; font-size: .78rem; }
+ .home-toolbar button, .home-actions > details > summary { min-height: 2.28rem; }
+ .home-board .value-detail { min-height: 2.15rem; }
+}
+
+@media (max-width: 700px) {
+ .home-toolbar { justify-content: space-between; }
+ .home-month-label { display: none; }
+ .home-board > section > details { margin: .15rem 0; }
+ .home-board summary { min-height: 2.12rem; padding: .15rem 0; }
+ .home-board .budget-result .metric { margin: .15rem 0; }
+ .home-board .home-next-payment { line-height: 1.35; }
+ .home-board .home-card-room .budget-result { padding: .28rem .48rem; }
+}
+
+#nav .budget-nav-mobile-entry { display: none; }
+@media (max-width: 700px) {
+ main:has(.home-board) #nav > .budget-nav-secondary { display: none; }
+ main:has(.home-board) #nav .budget-nav-mobile-entry { display: flex; }
+}

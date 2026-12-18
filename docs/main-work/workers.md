@@ -317,3 +317,7 @@ home-worker の本人限定家計APIは `cardFunding=1` の読み取りで使用
 ## 2026-12-18 HOME家計簿 STEP 09
 
 既存の本人向け家計GET APIで `annualYear` が指定された場合に `summary.annual` を計算する。年間一覧の閲覧時は月次予定を保存せず、口座の予測用にメモリ上で生成した予定を使う。
+
+## 2026-12-18 HOME家計簿 STEP 10
+
+ホームは既存の本人限定GET APIの `accountMonth`、`funding`、`cardFunding` を利用。表示・月切替時には予定を保存しない。既存の登録・確定操作は従来のリクエストとrevision照合を利用。

@@ -1,3 +1,4 @@
+import {budgetHomeView} from './home-view.js?v=20261218-step10';
 import {purchaseCandidates,purchaseReferences} from './purchase-list.js?v=20261217-01';
 import {budgetTransactions,monthlyTransactions,filterTransactions,transactionTypes,transactionStates,monthMetrics,advanceRecords,advanceStates,activeAdvanceSettlements,planActualCandidates} from './transactions.js?v=20261217-step06';
 import {decodeCardCsv,parseRakutenCsv,fingerprint,merchantKey,detectStatementMonth,planCsvImport,rakutenFileCard,rakutenCardNames} from './card-csv.js?v=20261218-step08';
@@ -17,6 +18,8 @@ let data,summary,revision=0,userId='',today='',tab=pageFromURL(),accountId='',mo
 const api='/api/household-budget';
 let accountViewMonth='',fundingMonth='',loadSequence=0,cardUseMonth=0;
 let showScheduleHistory=false;
+let homeOffset=0,homeScroll=0;
+const homeExpanded=new Set();
 const expandedFixedGroups=new Set(), cardStatementMonths=new Map();
 let entryFilters={};
 let annualYear='', annualPosition={top:0,left:0,page:0};
@@ -75,7 +78,7 @@ function modal(title){
  draftStart=draftValues();
  queueMicrotask(()=>{if(heading.isConnected)draftStart=draftValues();});
 }
-function closePrivate(){annualExpanded.clear();annualPosition={top:0,left:0,page:0};annualYear='';data=null;summary=null;expandedFixedGroups.clear();cardStatementMonths.clear();entryFilters={};advanceFilters={status:''};returnTo=null;draftStart='';root.replaceChildren();dialog.replaceChildren();if(dialog.open)dialog.close();}
+function closePrivate(){homeOffset=0;homeScroll=0;homeExpanded.clear();annualExpanded.clear();annualPosition={top:0,left:0,page:0};annualYear='';data=null;summary=null;expandedFixedGroups.clear();cardStatementMonths.clear();entryFilters={};advanceFilters={status:''};returnTo=null;draftStart='';root.replaceChildren();dialog.replaceChildren();if(dialog.open)dialog.close();}
 async function request(path='',method='GET',value){const r=await fetch(api+path,{method,cache:'no-store',headers:{'Content-Type':'application/json',...(userId?{'X-Budget-User':userId}:{})},body:value===undefined?undefined:JSON.stringify(value)});let payload;try{payload=await r.json();}catch{throw Error('応答を確認できません。同じ操作を重ねず、再試行してください。');}if(r.status===401||r.status===403){closePrivate();throw Error(payload.error||'HOME本人のログインを確認してください');}if(!r.ok){const e=Error(payload.error||'操作できませんでした');e.status=r.status;throw e;}return payload;}
 const pendingKey=()=> 'budget-pending:'+userId;
 function pending(){try{return JSON.parse(sessionStorage.getItem(pendingKey())||'null')||inMemoryPending;}catch{return inMemoryPending;}}
@@ -170,17 +173,71 @@ function dateCell(value){
  date.dateTime=value;return date;
 }
 function details(host,title){const d=el('details');d.append(el('summary',title));host.append(d);return d;}
-async function load(){const sequence=++loadSequence;const value=await request('?'+new URLSearchParams({...(month?{month}:{}),...(tab==='accounts'?{accountMonth:accountViewMonth||today.slice(0,7)||'current'}:{}),...(tab==='home'||tab==='funding'?{accountMonth:tab==='funding'?fundingMonth||'current':'current',funding:'1'}:{}),...(['home','cards','purchases'].includes(tab)?{cardFunding:'1'}:{}),...(tab==='annual'?{annualYear:annualYear||new URL(location.href).searchParams.get('year')||'current'}:{}),basis}));if(sequence!==loadSequence)return;if(userId&&userId!==value.userId){closePrivate();inMemoryPending=null;spendingDate='';accountViewMonth='';fundingMonth='';cardUseMonth=0;}userId=value.userId;calendarStatus=value.calendar||{enabled:false,pending:0};data=value.data;summary=value.summary;revision=value.revision;today=value.today;month=month||today.slice(0,7);
- if(tab!=='annual'&&!pending()){for(const targetMonth of summary.generation||[]){try{await send('plans.generate',{month:targetMonth});return load();}catch(e){if(e.status!==409)throw e;break;}}}render();await openBudgetLink();}
+async function load(){
+ const sequence=++loadSequence;
+ const query=new URLSearchParams({basis});
+ if(month)query.set('month',month);
+ if(tab==='accounts')query.set('accountMonth',accountViewMonth||today.slice(0,7)||'current');
+ if(tab==='home'||tab==='funding'){
+  const homeMonth=homeOffset&&today?nextMonth(today.slice(0,7)):'current';
+  query.set('accountMonth',tab==='home'?homeMonth:fundingMonth||'current');
+  query.set('funding','1');
+ }
+ if(['home','cards','purchases'].includes(tab))query.set('cardFunding','1');
+ if(tab==='annual')query.set('annualYear',annualYear||new URL(location.href).searchParams.get('year')||'current');
+ const value=await request('?'+query);
+ if(sequence!==loadSequence)return;
+ if(userId&&userId!==value.userId){
+  closePrivate();
+  inMemoryPending=null;
+  spendingDate='';
+  accountViewMonth='';
+  fundingMonth='';
+  cardUseMonth=0;
+ }
+ userId=value.userId;
+ calendarStatus=value.calendar||{enabled:false,pending:0};
+ data=value.data;
+ summary=value.summary;
+ revision=value.revision;
+ today=value.today;
+ month=month||today.slice(0,7);
+ if(tab!=='annual'&&tab!=='home'&&!pending()){
+  for(const targetMonth of summary.generation||[]){
+   try{await send('plans.generate',{month:targetMonth});return load();}
+   catch(e){if(e.status!==409)throw e;break;}
+  }
+ }
+ render();
+ await openBudgetLink();
+}
 function nextMonth(m){const [y,n]=m.split('-').map(Number);return new Date(Date.UTC(y,n,1)).toISOString().slice(0,7);}
 function render(){
  root.classList.toggle('budget-home-layout',tab==='home');
  root.replaceChildren();
- $('nav').replaceChildren(...pages.map(([id,label])=>{
+ const mainPages=['home','annual','entries','accounts','cards','advances','plans','funding'];
+ const mobileMenu=['accounts','advances','plans','funding'];
+ const navButton=([id,label])=>{
   const control=button(label,()=>openBudgetTab(id),tab===id?'active':'');
   if(tab===id)control.setAttribute('aria-current','page');
   return control;
- }));
+ };
+ const nav=$('nav');
+ const more=el('details',undefined,'budget-nav-more');
+ more.append(el('summary',mainPages.includes(tab)?'その他':pages.find(([id])=>id===tab)?.[1]||'その他'));
+ const extra=el('div',undefined,'budget-nav-menu');
+ extra.append(...pages.filter(([id])=>!mainPages.includes(id)).map(navButton));
+ for(const id of mobileMenu){
+  const control=navButton(pages.find(page=>page[0]===id));
+  control.classList.add('budget-nav-mobile-entry');
+  extra.append(control);
+ }
+ more.append(extra);
+ nav.replaceChildren(...mainPages.map(id=>{
+  const control=navButton(pages.find(page=>page[0]===id));
+  if(mobileMenu.includes(id))control.classList.add('budget-nav-secondary');
+  return control;
+ }),more);
  const unfinished=pending();if(unfinished){const s=section('前回の操作を確認してください');s.append(el('p','通信が途切れた可能性があります。同じ操作番号で再試行するため二重には反映しません。','notice'),button('前回と同じ内容で再試行',async()=>{await send(unfinished.command.type,unfinished.command.data,unfinished.eventId,unfinished);await load();},'primary'));return;}
  if(!data.startDate&&tab==='home'){const s=section('残高管理はまだ開始していません');s.append(el('p','既存の収支を引き継いでも、口座残高へは自動反映しません。開始日の取引前残高とカード未払金を確認してから開始します。','notice'),button('開始残高を設定',startForm,'primary'),button('既存のデータを引き継ぐ',importForm));}
  if(tab==='home')home();if(tab==='annual')annualPage();if(tab==='funding')fundingPage();if(tab==='entries')entriesPage();if(tab==='accounts')accountsPage();if(tab==='plans')cashPlansPage();if(tab==='purchases')purchaseListPage();if(tab==='fixed')fixedPage();if(tab==='cards')cardsPage();if(tab==='advances')advancesPage();if(tab==='savings')savingsPage();if(tab==='stats')statsPage();if(tab==='settings')settingsPage();}
@@ -224,14 +281,15 @@ function dailyTotal(host){
  host.append(box);
  update();
 }
-async function openBudgetTab(name,{account='',push=true}={}){
+async function openBudgetTab(name,{account='',targetMonth='',push=true}={}){
  if(push&&(busy||savingForm||hasPageDraft()&&!confirmDiscard()))return;
  const changed=tab!==name;
+ if(changed&&tab==='home')homeScroll=window.scrollY;
  if(changed&&tab==='annual'){
   const grid=root.querySelector('.annual-scroll');
   if(grid)annualPosition={top:grid.scrollTop,left:grid.scrollLeft,page:window.scrollY};
  }
- if(push&&!changed&&!account)return;
+ if(push&&!changed&&!account&&!targetMonth)return;
  if(changed&&push){
   const url=new URL(location.href);
   url.searchParams.delete('source');
@@ -240,9 +298,12 @@ async function openBudgetTab(name,{account='',push=true}={}){
   if(name==='home')url.searchParams.delete('tab');else url.searchParams.set('tab',name);
   history.pushState(null,'',url);
  }
- tab=name;accountId=account;month=today.slice(0,7);basis='date';
+ tab=name;accountId=account;month=targetMonth||today.slice(0,7);basis='date';
+ if(targetMonth&&name==='funding')fundingMonth=targetMonth;
+ if(targetMonth&&name==='accounts')accountViewMonth=targetMonth;
+ if(targetMonth&&name==='cards')for(const card of data.cards)cardStatementMonths.set(card.id,targetMonth);
  await load();
- if(changed&&!account&&tab===name)window.scrollTo(0,name==='annual'?annualPosition.page:0);
+ if(changed&&!account&&tab===name)window.scrollTo(0,name==='annual'?annualPosition.page:name==='home'?homeScroll:0);
 }
 window.addEventListener('popstate',()=>{
  if(!data)return;
@@ -293,85 +354,8 @@ function fundsForm(targetMonth=today.slice(0,7)){
  saveForm(f,'保存','cashflow.funds',()=>({month,living:amount(living),carry:amount(carry),goals:goals.map(goal=>({name:goal.name.value,amount:amount(goal.value)}))}));
  dialog.append(f);
 }
-function monthlyFunding(funds,host=root){
- const panel=section('今月末までに必要な資金移動',host);
- const shortages=funds.accountForecasts.flatMap(account=>account.needs.map(need=>({...need,accountId:account.accountId})))
-  .sort((a,b)=>a.date.localeCompare(b.date));
- const timing=funds.accountForecasts.some(account=>account.currentDays.some(day=>day.sameDay));
- if(shortages.length){
-  metric(panel,'今月の準備額 合計'+(funds.monthTentative?'（暫定）':''),shortages.reduce((sum,need)=>sum+need.additional,0));
-  for(const need of shortages)row(panel,payName(need.accountId)+' に '+dateWithSlashes(need.date).slice(5)+' までに準備',
-   yen(need.additional),need.additional===need.total?'登録済みの入金・振替予定を含む見込':'前回分と合わせて '+yen(need.total));
- }else if(funds.currentUnknown||funds.currentAssets===null){
-  panel.append(el('p','今月末までに必要な金額は確認待ちです。','notice'));
- }else{
-  panel.append(el('p','今月末までの支払いは足りる見込み'+(funds.monthTentative?'（暫定）':''),'notice'));
- }
- if(funds.currentUnknown&&shortages.length)panel.append(el('p','未確認の予定があるため、必要額が増える場合があります。','muted'));
- if(timing)panel.append(el('p','同日の入金・振替を使う口座があります。引落前に着金するか確認してください。','notice'));
- if(funds.accountForecasts.some(account=>account.requiredWithoutPending>account.required)){
-  panel.append(el('p','入金や振替が実行されなかった場合の不足は、口座ごとの内訳で確認できます。','muted'));
- }
- if(shortages.length||timing)panel.append(button('入金・振替予定を確認',()=>openBudgetTab('plans')));
- const breakdown=details(panel,'口座ごとの引落・入金・振替の内訳');
- breakdown.append(el('p','確定済みの入金・振替は現在残高に含まれます。同日の複数の引落は合計で表示します。','muted'));
- for(const account of funds.accountForecasts.filter(account=>account.currentDays.length)){
-  const group=details(breakdown,payName(account.accountId));
-  metric(group,'現在の口座残高',account.currentBalance);
-  for(const day of account.currentDays){
-   group.append(el('h3',day.date+(day.uncertain||day.sameDay||day.balance!==day.withoutPending?'（暫定）':'')));
-   metric(group,'この日の処理前の予測残高',day.before);
-   metric(group,'この日の引落予定額'+(day.unknown?'（金額未確認分あり）':''),day.payments);
-   if(day.plannedIncome)metric(group,'入金予定（未入金）',day.plannedIncome);
-   if(day.transferIn)metric(group,'振替入金予定（未実行）',day.transferIn);
-   if(day.transferOut)metric(group,'振替出金予定（未実行）',day.transferOut);
-   metric(group,'処理直後の予測残高',day.balance);
-   if(day.balance!==day.withoutPending)metric(group,'予定入金・振替入金が未着金の場合',day.withoutPending);
-   metric(group,'この日までに必要な不足額'+(day.unknown?'（判明分）':''),day.shortage);
-   for(const item of day.items)fundSource(group,item);
-  }
- }
-}
 function dateWithSlashes(date){
  return date.replaceAll('-','/');
-}
-function monthEndBreakdown(host,funds){
- const panel=details(host,'今月末の残高見込の内訳');
- const totals=funds.monthEndTotals;
- if(funds.currentAssets===null){
-  panel.append(el('p','口座の開始残高を設定すると内訳を確認できます。','muted'));
-  return;
- }
- metric(panel,'現在の口座・現金残高 合計',funds.currentAssets);
- metric(panel,'＋ 今月の入金予定（未入金）',totals.plannedIncome);
- metric(panel,'＋ 今月の振替入金予定',totals.transferIn);
- metric(panel,'－ 今月の振替出金予定',totals.transferOut);
- metric(panel,'－ 今月の引落・支払予定',totals.payments);
- metric(panel,'＝ 今月末の残高見込',funds.monthEnd);
- panel.append(el('p','確定済みの入出金は現在残高に含まれます。管理中の口座間の振替は、入金と出金が相殺されます。','muted'));
- const excludedAccounts=data.accounts.filter(account=>!funds.accountForecasts.some(current=>current.accountId===account.id));
- if(excludedAccounts.length)panel.append(el('p','残高の集計対象外（開始残高未設定または開始日前） '+excludedAccounts.map(account=>account.name).join('、'),'muted'));
- if(funds.currentUnknown)panel.append(el('p','未確認の取引・予定があるため、下の「要確認」も確認してください。','notice'));
- const accounts=details(panel,'口座ごとの今月末残高');
- accounts.classList.add('budget-month-end-accounts');
- for(const account of funds.accountForecasts){
-  const item=row(accounts,payName(account.accountId),yen(account.monthEnd),'現在残高 '+yen(account.currentBalance));
-  item.append(button('口座の記録を確認',()=>{accountViewMonth=today.slice(0,7);return openBudgetTab('accounts',{account:account.accountId});}));
- }
- const managed=new Set(funds.accountForecasts.map(account=>account.accountId));
- const items=funds.rows.filter(item=>item.date.slice(0,7)===today.slice(0,7)&&(managed.has(item.from)||managed.has(item.to)));
- if(items.length){
-  const movements=details(panel,'計算に使った今月の予定');
-  for(const item of items)fundSource(movements,item);
- }
- const excluded=[
-  ...(funds.overdueIncome||[]),...(funds.duplicateIncome||[]),...(funds.duplicateTransfers||[]),...(funds.untrackedTransfers||[]),
-  ...(data.cashPlans||[]).filter(item=>funds.benefitConflicts.some(conflict=>conflict.ids.includes(item.id))),
- ].filter(item=>item.date.slice(0,7)<=today.slice(0,7));
- if(excluded.length){
-  const omitted=details(panel,'残高見込から外した入金・振替予定');
-  for(const item of new Map(excluded.map(item=>[item.id,item])).values())fundSource(omitted,item);
- }
 }
 function monthlyBenefitForm(rule){
  modal('毎月の手当を設定');
@@ -487,21 +471,28 @@ function nextCardBudget(host,funds){
  d.append(button('翌月の生活費・繰越確保額を設定',()=>fundsForm(b.month)),button('入金・振替予定を確認',()=>openBudgetTab('plans')),button('カード請求見込を確認',()=>openBudgetTab('cards')));
 }
 
-function fundingDeadlines(host,deadlines,incomplete){
+function fundingDeadlines(host,deadlines,incomplete,{homeMonth=''}={}){
  if(!deadlines.length){
   host.append(el('p',incomplete?'登録済みの予定で不足は出ていません。未確認項目があります。':'登録済みの予定で準備が必要な口座はありません。','muted'));
   return;
  }
- const table=recordTable(host,[['準備期限','date'],['口座','title'],['追加で準備','money'],['主な支払','payment']],{classes:'responsive-records'});
+ const table=homeMonth?null:recordTable(host,[['準備期限','date'],['口座','title'],['追加で準備','money'],['主な支払','payment']],{classes:'responsive-records'});
  for(const due of deadlines){
-  const amount=button(yen(due.additional)+(due.provisional?'（暫定）':''),()=>fundingReason(due),'value-detail');
+  const amount=button(yen(due.additional)+(due.provisional?'（暫定）':''),()=>fundingReason(due,homeMonth),'value-detail');
   amount.setAttribute('aria-label',payName(due.id)+' '+due.date+' '+yen(due.additional)+'の内訳');
   amount.dataset.returnFocus='funding:'+due.id+':'+due.date;
   const purpose=[...new Set(due.related.filter(item=>item.from===due.id).map(item=>item.name))].join('・')||'残高・確保資金';
-  recordRow(table,[dateCell(due.date),payName(due.id),amount,purpose]);
+  if(table)recordRow(table,[dateCell(due.date),payName(due.id),amount,purpose]);
+  else{
+   const label=el('div',undefined,'record-stack');
+   label.append(el('strong',due.date+'まで ／ '+payName(due.id)),el('small',purpose));
+   const line=el('div',undefined,'home-deadline');
+   line.append(label,amount);
+   host.append(line);
+  }
  }
 }
-function fundingReason(due){
+function fundingReason(due,homeMonth=''){
  modal(payName(due.id)+' '+dateWithSlashes(due.date)+'の資金準備');
  metric(dialog,'引落前残高の見込み',due.start);
  metric(dialog,'当日の登録済み出金',due.start-due.beforeIncome);
@@ -522,6 +513,7 @@ function fundingReason(due){
  }
  if(due.uncovered>0)metric(dialog,'振替候補で賄えない額',due.uncovered);
  dialog.append(button('振替予定を作る',()=>fundingTransfer(due),'primary'));
+ if(homeMonth)dialog.append(button('資金繰りを開く',()=>homeOpen('funding',homeMonth)));
 }
 function fundingNavigate(page){
  if(!canLeaveDialog())return;
@@ -668,132 +660,249 @@ function fundingTransfer(due,donor){
  dialog.append(form);
 }
 
-function cashflowHome(){
- const funds=summary.funds;
- if(!funds?.accountForecasts)return;
- const start=root.children.length;
- const expanded=summary.accountMonth?.funding?details(root,'未着金の場合など、口座別の計算内訳'):root;
- monthlyFunding(funds,expanded);
- const fundingPanel=root.children[start];
- fundingPanel.classList.add('budget-funding-panel');
- const monthly=section('今月末の残高見込'+(funds.monthTentative?'（暫定）':''));
- monthly.classList.add('budget-month-end-panel');
- monthly.append(el('p',yen(funds.monthEnd),'amount'));
- monthEndBreakdown(details(monthly,'残高の内訳'),funds);
- const s=section('今月の残高から使える目安');
- s.classList.add('budget-hero');
- root.insertBefore(s,fundingPanel);
-
- const estimate=funds.currentAllowanceEstimate;
- const provisional=funds.currentAllowance===null;
- const shown=provisional?estimate:funds.currentAllowance;
- s.append(el('p',shown==null?'口座残高の設定が必要です':yen(Math.max(0,shown)),'amount'));
- if(provisional&&shown!=null)s.append(el('p','暫定・未確認の支払い等により、実際の繰越額は変動します。','notice'));
- if(estimate!=null&&estimate<0)s.append(el('p','登録済みの金額でも '+yen(-estimate)+' 不足しています。','notice'));
- nextCardBudget(details(s,'翌月の生活予算・収入設定'),funds);
- purchaseListMetrics(s);
- const calc=details(s,'今月の計算内訳');
- const balanceDetails=details(calc,'現在の口座・現金合計　'+yen(funds.currentAssets));
- for(const account of funds.accountForecasts)metric(balanceDetails,payName(account.accountId),account.currentBalance);
- const paymentDetails=details(calc,'－今月までの残りの支払い　'+yen(funds.currentPayments));
- const groups=new Map();
- for(const item of funds.rows||[]){
-  if(!['bill','plan'].includes(item.kind)||item.date.slice(0,7)>today.slice(0,7))continue;
-  const key=item.from||'';
-  if(!groups.has(key))groups.set(key,[]);
-  groups.get(key).push(item);
- }
- for(const [id,items] of groups){
-  const total=items.reduce((sum,item)=>sum+item.amount,0);
-  const group=details(paymentDetails,(id?payName(id):'引落口座未設定')+'　'+yen(total));
-  for(const item of items)row(group,item.name,yen(item.amount),(item.originalDate||item.date)+(item.unknown?' ／ 金額未確認':item.uncertain||item.virtual||item.review?' ／ 暫定':'')+(item.overdue?' ／ 期限経過':''));
- }
- if(!groups.size)paymentDetails.append(el('p','登録済みの残りの支払いはありません。','muted'));
- const groupedTotal=[...groups.values()].flat().reduce((sum,item)=>sum+item.amount,0);
- if(groupedTotal!==funds.currentPayments)paymentDetails.append(el('p','内訳と支払合計に差があります。確認してください。','notice'));
- if(funds.currentReserved==null)calc.append(el('p','生活費・確保額：未設定（暫定額から未控除）','notice'));
- else metric(calc,'－生活費・確保額',funds.currentReserved);
- metric(calc,'－積立の確保済み資金',funds.savingsReserved);
- metric(calc,'－今月までの積立予定',funds.currentSavings);
- if(estimate!=null)metric(calc,'差引残額（登録済み分）',estimate);
- const futureAllowance=details(s,'来月以降のカード引落も考慮する場合');
- row(futureAllowance,'今後のカード引落も確保した使用可能額（暫定）',funds.cardAllowance===null?'算出不可／要確認':yen(funds.cardAllowance));
- s.append(el('p','現在の残高から今月の残りの支払い・設定済みの生活費・確保額を差し引いた目安です。未入金の収入は含みません。','muted'));
- futureAllowance.append(el('p',funds.horizon+' までの登録済み支払いも確保した家計全体の目安です。','muted'));
- const allowanceMessages={
-  reserves:'残りの生活費・確保額を設定してください。',
-  month:'金額・入金・振替・取引の確認待ちがあります。下の「要確認」を確認してください。',
-  currentCard:'今月のカード請求額に未確定分があります。仮登録済みの金額を使用しています。',
-  savings:'積立の確保元・残高、または生活費の画面で入力した確保額との重複を確認してください。',
-  funding:'引落日までの資金が足りない口座があります。着金・振替を確認してください。',
- };
- for(const reason of funds.allowanceIssues||[])s.append(el('p',allowanceMessages[reason],'notice'));
- if(funds.currentAllowance!==null&&funds.cardAllowance===null)s.append(el('p','翌月以降の請求額や明細の照合を確認してください。','notice'));
- s.append(button('生活費・確保額を設定',fundsForm));
- const breakdown=details(s,'カードで使える目安の内訳');
- metric(breakdown,'現在の口座・現金合計',funds.currentAssets);
- metric(breakdown,'－確定カード引落',funds.confirmed);
- metric(breakdown,'－未確定カード利用分',funds.estimated);
- metric(breakdown,'－今後のカード定期支払い見込',funds.recurring);
- metric(breakdown,'－その他の支払予定',funds.other);
- metric(breakdown,'－今月の生活費',funds.reserves?.living);
- metric(breakdown,'－次月へ残す繰越確保額',funds.reserves?.carry??0);
- if(funds.savingsReserved||funds.futureSavings){
-  metric(breakdown,'－目的別積立の確保済み資金',funds.savingsReserved);
-  metric(breakdown,'－今後の積立予定（今月まで '+yen(funds.currentSavings)+'）',funds.futureSavings);
-  breakdown.append(button('積立目標を確認',()=>openBudgetTab('savings')));
- }
- for(const goal of funds.reserves?.goals||[])metric(breakdown,'－'+goal.name,goal.amount);
- metric(breakdown,'入金予定（入金前）',funds.income);
- for(const item of funds.rows)fundSource(breakdown,item);
- const issues=[];
- if(funds.duplicatePostedIncome?.length||funds.paidBenefitConflicts?.length)issues.push(['確定済みの入金に同一の口座・日付・金額、または同月の児童手当と児童扶養手当があります。現在残高と実際の着金を照合してください。','収支を確認','entries']);
- if(funds.duplicateIncome?.length)issues.push(['同じ口座・日付・金額の入金記録または予定があります。該当する入金予定を月末見込から外しています。','入金予定を確認','plans']);
- if(funds.duplicateTransfers?.length)issues.push(['同じ口座・日付・金額の実行済み振替があります。該当する振替予定を見込から外しています。','振替予定を確認','plans']);
- if(funds.paymentDuplicates?.fixed.length)issues.push(['同じ口座・日付・金額の引落予定と支出記録があります。すでに支払った予定か確認してください。','引落予定を確認','plans']);
- if(funds.paymentDuplicates?.csv.length)issues.push(['カードのCSV明細と手入力に同じ日付・金額があります。別の支出か確認してください。','収支を確認','entries']);
- if(funds.untrackedTransfers?.length)issues.push(['開始残高が未設定の口座を含む振替は、両側とも見込から外しています。','口座を確認','accounts']);
- if(funds.unknown)issues.push(['請求額・引落口座・請求月が未確認の予定があります。','カードを確認','cards']);
- if(funds.rows.some(item=>item.review))issues.push(['カードの仮登録額と明細・定期支払いの照合が残っています。','カードを確認','cards']);
- if(summary.unreconciled.length)issues.push(['引落済みカードの請求差額が '+summary.unreconciled.length+'件あります。','差額を確認','cards']);
- if(funds.missingAccount)issues.push(['予定に使う口座の開始残高を確認してください。','口座を確認','accounts']);
- if(funds.benefitConflicts.length)issues.push(['同じ月の児童手当・児童扶養手当の予定に重複があります。着金済み分は残高に含め、重複候補の予定は見込みから外しています。','入金予定を確認','plans']);
- if(funds.overdueIncome.length)issues.push(['予定日を過ぎた未確定の入金は、見込みに含めていません。入金の確定か予定日の見直しをしてください。','入金予定を確認','plans']);
- if(issues.length){
-  const warning=details(root,'要確認（'+issues.length+'件）');
-  for(const [message,label,target] of issues)warning.append(el('p',message,'notice'),button(label,()=>openBudgetTab(target)));
- }
- const outlook=details(root,'来月以降の見通し');
- outlook.append(el('p','暫定。今月分の必要額を確保したうえで、現時点で登録されている予定から計算しています。今後の入金・請求で変わります。','muted'));
- const future=funds.accountForecasts.flatMap(account=>(account.futureMonths||[]).map(item=>({...item,accountId:account.accountId})))
-  .sort((a,b)=>a.date.localeCompare(b.date));
- if(!future.length)outlook.append(el('p','登録済みの予定で追加の不足見込はありません。','muted'));
- for(const month of new Set(future.map(item=>item.month))){
-  const [year,number]=month.split('-');
-  const group=section(year+'年'+Number(number)+'月の不足見込',outlook);
-  for(const item of future.filter(item=>item.month===month)){
-   row(group,payName(item.accountId),yen(item.additional),item.date+'までの追加準備目安 ／ 追加の資金移動前の不足 '+yen(item.amount));
-  }
- }
- const recent=section('直近の引落予定');
- root.insertBefore(recent,monthly.nextSibling);
- const upcoming=funds.rows.filter(item=>item.date.slice(0,7)===today.slice(0,7)&&(item.kind==='bill'||item.kind==='plan')).slice(0,5);
- if(!upcoming.length)recent.append(el('p','登録済みの引落予定はありません。','muted'));
- for(const item of upcoming)fundSource(recent,item);
+function rememberHomeDetails(panel,key){
+ if(panel.open)homeExpanded.add(key);else homeExpanded.delete(key);
 }
-function home(){
- const funding=summary.accountMonth?.funding;
- if(funding){
-  const top=section('直近の資金準備');top.classList.add('budget-home-funding');
-  fundingDeadlines(top,funding.deadlines.slice(0,3),funding.reviews.length>0);
-  metric(top,'今月末残高・翌月繰越見込み',funding.monthEnd,{state:funding.provisional?'登録済み分の暫定':undefined});
-  top.append(button('資金繰りを開く',()=>openBudgetTab('funding'),'primary'));
+function homeDetails(host,label,key){
+ const panel=details(host,label);
+ panel.open=homeExpanded.has(key);
+ panel.ontoggle=()=>rememberHomeDetails(panel,key);
+ return panel;
+}
+function homeOpen(name,targetMonth=''){
+ if(!canLeaveDialog())return;
+ if(name==='annual'&&targetMonth)annualYear=targetMonth.slice(0,4);
+ if(dialog.open){dialog.close();returnTo=null;}
+ return openBudgetTab(name,{targetMonth});
+}
+function homeEntries(label,period,items){
+ entryFilters={period:'month',month:period,annualScope:{refs:new Set(items.map(item=>item.row?.id||item.id)),label,from:'home'}};
+ return homeOpen('entries',period);
+}
+function homeAmount(host,label,text,action,state=''){
+ const line=el('div',undefined,'home-value');
+ const caption=el('span',label);
+ if(state)caption.append(el('small',state,'value-state'));
+ const value=action?button(text,action,'value-detail'):el('strong',text);
+ line.append(caption,value);
+ host.append(line);
+ return line;
+}
+function homeSchedule(host,label,items){
+ const known=items.filter(item=>!item.unknown&&item.amount!=null);
+ const uncertain=known.length!==items.length;
+ const display=known.length?yen(known.reduce((sum,item)=>sum+item.amount,0))+(uncertain?' ＋ 未確認':''):uncertain?'金額未確認':'—';
+ homeAmount(host,label,display,items.length?()=>{
+  modal(label);
+  for(const item of items)fundSource(dialog,item);
+ }:null,items.length?'予定':'');
+}
+function homeAccountPicker(){
+ modal('残高を更新する口座を選択');
+ for(const account of summary.accounts.filter(account=>!account.hidden)){
+  const line=row(dialog,account.name,yen(account.balance));
+  line.append(button(account.balance===null?'開始残高を設定':'残高を更新',
+   ()=>account.balance===null?openAccountForm(account):adjustForm(account)));
  }
- renderCardFunding(section('家計としてあと使えるカード額'));
- cashflowHome();const spending=details(root,'引落月で見る収支・繰り越し');spendingMonths(spending);const extra=details(root,'日別支出・口座・今月の収支');dailyTotal(extra);const cards=el('div',undefined,'summary-grid');for(const [label,value,detail]of [['管理中の口座・現金合計',summary.assets,'開始残高を設定した口座のみ'],['カード未払金',summary.debt,Object.values(rakutenCardNames).join('・')+'の残り'],['未払金を差し引いた金額',summary.net,'口座合計とは分けて表示']]){const c=el('div',undefined,'card');c.append(el('small',label),el('p',yen(value),'amount'),el('small',detail));cards.append(c);}extra.append(cards);
- const s=section('口座と、今月末までの見込み',extra);s.append(el('p','確認待ちと今月末までの入金・振替・引落予定を含めます。未割当のカード開始残高・未登録の引落は見込額に含まれません。','muted'));const grid=el('div',undefined,'cards');for(const a of summary.accounts.filter(a=>a.opening!==null)){const c=el('article',undefined,'card');c.append(el('h3',a.name),el('p',yen(a.balance),'amount'));metric(c,'入金予定',a.plannedIn);metric(c,'引落・振替予定',a.upcoming+a.plannedOut);metric(c,'予定反映後の見込',a.forecast);if(a.pendingCount)c.append(el('p','確認待ち '+a.pendingCount+'件','badge'));c.append(button('口座を見る',()=>openBudgetTab('accounts',{account:a.id})));grid.append(c);}s.append(grid);const unconfigured=summary.accounts.filter(a=>a.opening===null);if(unconfigured.length){const closed=details(s,'まだ開始していない口座（'+unconfigured.length+'件）');for(const a of unconfigured)closed.append(button(a.name+' の設定',()=>openBudgetTab('accounts',{account:a.id})));}
- const flow=section('今月の収支（利用日基準）',extra);metric(flow,'収入',summary.income);metric(flow,'支出',summary.expense);
- flow.append(button('収支の明細を見る',()=>openBudgetTab('entries')));
+}
+function homeTools(host,period){
+ const toolbar=el('div',undefined,'home-toolbar');
+ const choose=el('div',undefined,'home-period');
+ for(const [offset,label] of [[0,'今月'],[1,'翌月']]){
+  const control=button(label,async()=>{
+   if(homeOffset===offset)return;
+   const previous=homeOffset;
+   homeOffset=offset;
+   try{await load();}catch(e){homeOffset=previous;throw e;}
+   root.querySelector('.home-period [aria-pressed=true]')?.focus({preventScroll:true});
+  });
+  control.setAttribute('aria-pressed',String(homeOffset===offset));
+  choose.append(control);
+ }
+ choose.setAttribute('aria-label','表示月');
+ choose.setAttribute('role','group');
+ toolbar.append(choose,el('strong',monthLabel(period),'home-month-label'));
+ const actions=el('div',undefined,'home-actions');
+ const csv=button('楽天CSV取込',csvImportForm,'primary');
+ csv.dataset.returnFocus='home:csv';
+ const more=details(actions,'登録・確認');
+ more.firstElementChild.dataset.returnFocus='home:menu';
+ const options=el('div',undefined,'home-action-menu');
+ for(const [key,label,action] of [
+  ['provisional','カード利用を仮登録',()=>provisionalCardForm()],
+  ['income','収入を登録',()=>entryForm(null,'income')],
+  ['expense','支出を登録',()=>entryForm()],
+  ['account','口座残高を更新',homeAccountPicker],
+  ['transfer-plan','資金移動の予定を登録',()=>cashPlanForm(null,'transfer')],
+  ['transfer','資金移動を記録',()=>transferForm()],
+  ['advance','立替回収を登録',advanceSettlementForm],
+  ['plans','予定の確認・確定',()=>homeOpen('plans',period)],
+  ['annual','年間収支一覧を開く',()=>homeOpen('annual',period)],
+ ]){
+  const control=button(label,()=>{
+   const result=action();
+   more.open=false;
+   if(dialog.open&&returnTo?.key==='home:'+key)returnTo.key='home:menu';
+   return result;
+  });
+  control.dataset.returnFocus='home:'+key;
+  options.append(control);
+ }
+ more.append(options);
+ actions.prepend(csv);
+ toolbar.append(actions);
+ host.append(toolbar);
+}
+function homeFundingPanel(host,model){
+ const {funding,month}=model;
+ const deadlines=funding.deadlines;
+ if(deadlines.length){
+  fundingDeadlines(host,deadlines.slice(0,1),false,{homeMonth:month});
+  if(deadlines.length>1){
+   const more=homeDetails(host,'残りの資金準備 '+(deadlines.length-1)+'件','home-funding');
+   fundingDeadlines(more,deadlines.slice(1),false,{homeMonth:month});
+  }
+ }else fundingDeadlines(host,[],funding.reviews.length>0,{homeMonth:month});
+ const next=funding.accounts.flatMap(account=>account.nextDebit?[{...account.nextDebit,id:account.id}]:[])
+  .sort((a,b)=>a.date.localeCompare(b.date))[0];
+ if(next&&(!deadlines.length||deadlines[0].date!==next.date||deadlines[0].id!==next.id)){
+  const titles=next.items.map(item=>item.name).join('・');
+  const first=el('p',undefined,'home-next-payment');
+  first.append(el('span','次の引落 '+next.date+' ／ '+payName(next.id)+' '+titles),
+   button(next.unknown?'金額を確認':yen(next.cost),()=>{
+    modal('次の引落 '+next.date);
+    for(const item of next.items)fundSource(dialog,item);
+   },'value-detail'));
+  host.append(first);
+ }
+ if(funding.prior.length){
+  const previous=homeDetails(host,'当月までに必要な準備 '+funding.prior.length+'件','home-prior');
+  fundingDeadlines(previous,funding.prior,false,{homeMonth:month});
+ }
+ host.append(button('資金繰りを開く',()=>homeOpen('funding',month),'home-link'));
+}
+function homeMonthlyPanel(host,model){
+ const {monthly,month,records}=model;
+ const ahead=month>today.slice(0,7);
+ for(const [key,title] of [['income','収入実績'],['expense','使った金額'],['balance','月間収支']]){
+  const items=monthly.breakdown[key];
+  homeAmount(host,title,ahead&&!items.length?'実績なし':yen(monthly.totals[key]),
+   ()=>homeEntries(title,month,items));
+ }
+ const paid=records.filter(item=>item.type==='bill'&&item.status==='actual'&&item.date.startsWith(month));
+ homeSchedule(host,'入金予定',model.income);
+ homeSchedule(host,'銀行引落予定（カード含む）',model.bankDebits);
+ const schedule=homeDetails(host,'その他の支払予定・引落実績','home-monthly');
+ homeSchedule(schedule,'カード引落以外の支払予定',model.spending);
+ homeAmount(schedule,'カード引落実績',paid.length?yen(paid.reduce((n,item)=>n+item.amount,0)):'—',
+  paid.length?()=>homeEntries('カード引落実績',month,paid):null);
+ schedule.append(el('p','収支は利用・取引日が基準です。給与は実際の入金月の収入に表示し、生活予算では原則として翌月に割り当てます。','muted'),
+  button('その月の予定を開く',()=>homeOpen('plans',month),'home-link'));
+ host.append(button('統合収支一覧',()=>{
+  entryFilters={period:'month',month};
+  return homeOpen('entries',month);
+ },'home-link'));
+}
+function homeAccountsPanel(host,model){
+ const {funding,month}=model;
+ const configured=summary.accounts.filter(account=>account.balance!==null).length;
+ const partial=configured<summary.accounts.length;
+ const headline=el('div',undefined,'home-account-headline');
+ homeAmount(headline,'現在残高',yen(summary.assets),()=>homeOpen('accounts',month),partial&&configured?'設定済み分':'');
+ homeAmount(headline,'月末見込み',yen(funding.monthEnd),()=>homeOpen('accounts',month),funding.provisional&&funding.monthEnd!==null?'登録済み分の暫定':'');
+ host.append(headline);
+ const breakdown=el('div',undefined,'home-account-breakdown');
+ host.append(breakdown);
+ const table=recordTable(breakdown,[['銀行・現金','title'],['現在','money'],['月末見込','balance']],{classes:'home-account-table'});
+ for(const projection of funding.accounts){
+  const account=summary.accounts.find(a=>a.id===projection.id);
+  const due=funding.deadlines.find(item=>item.id===account.id);
+  const title=el('div',undefined,'record-stack');
+  title.append(el('strong',account.name));
+  title.append(el('small',account.balance===null?'残高未設定':due?due.date+'から準備':account.kind==='cash'?'現金':'銀行'));
+  const opening=account.balance===null?button('未設定',()=>openAccountForm(account),'value-detail'):
+   button(yen(account.balance),()=>accountFigures(account,projection,{selected:month},'current'),'value-detail');
+  const closing=button(yen(projection.monthEnd),()=>accountFigures(account,projection,{selected:month}),'value-detail');
+  recordRow(table,[title,opening,closing]);
+ }
+ host.append(button('口座・現金の管理',()=>homeOpen('accounts',month),'home-link'));
+}
+function homeCardsPanel(host,model){
+ const availability=summary.cardAvailability;
+ const scenario=availability?.scenarios[homeOffset];
+ if(!scenario)return;
+ const rows=recordTable(host,[['カード','title'],['利用済み','money'],['次回の引落','payment']],{classes:'home-card-table'});
+ for(const option of scenario.options){
+  const card=availability.cardData.find(card=>card.id===option.id);
+  const unpaid=card.bills.filter(item=>item.status==='planned').sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
+  const bill=unpaid.find(item=>item.dueDate.startsWith(model.month))||unpaid.find(item=>item.dueDate.slice(0,7)>model.month);
+  const used=el('div',undefined,'record-stack');
+  used.append(el('strong',model.month>today.slice(0,7)&&!option.used.used?'実績なし':yen(option.used.used)),
+   el('small','未確定・仮 '+yen(option.used.unconfirmed)));
+  const next=el('div',undefined,'record-stack');
+  if(bill){
+   next.append(el('span',bill.dueDate+' ／ '+(bill.accountId?payName(bill.accountId):'口座未設定')));
+   const amount=bill.confirmed!=null?yen(bill.confirmed):bill.projected!=null?yen(bill.projected)+'（暫定）':'金額未確認';
+   const control=cardFundingAction({kind:'bill',id:bill.id});
+   control.classList.add('value-detail');
+   control.textContent=amount;
+   control.setAttribute('aria-label',card.name+' '+bill.month+'請求 '+amount);
+   next.append(control);
+  }else next.append(el('span','引落予定なし'));
+  recordRow(rows,[el('strong',card.name),used,next]);
+ }
+ host.append(button('カード明細・請求を開く',()=>homeOpen('cards',model.month),'home-link'));
+}
+function homeReviewPanel(host,model){
+ const {reviews,month}=model;
+ if(!reviews.length){host.append(el('p','いま確認が必要な項目はありません。','muted'));return;}
+ const draw=(target,items)=>{
+  for(const item of items){
+   const details=[item.date,item.reasons.join(' ／ ')].filter(Boolean).join(' ・ ');
+   const line=row(target,item.name,item.amount==null?'':yen(item.amount),details);
+   const action=item.kind==='advance'?button('立替を確認',()=>advanceDetail(item.id)):
+    item.kind==='rule'?button('固定費の設定',()=>ruleForm(data.rules.find(rule=>rule.id===item.id))):
+    item.kind==='account'?button('開始残高を設定',()=>openAccountForm(data.accounts.find(a=>a.id===item.id))):
+    button('確認・修正',()=>fundingReviewAction(item));
+   line.append(action);
+  }
+ };
+ draw(host,reviews.slice(0,2));
+ if(reviews.length>2)draw(homeDetails(host,'残りの確認事項 '+(reviews.length-2)+'件','home-review'),reviews.slice(2));
+}
+document.addEventListener('click',event=>{
+ for(const menu of document.querySelectorAll('.budget-nav-more[open],.home-actions>details[open]')){
+  if(!menu.contains(event.target))menu.open=false;
+ }
+});
+document.addEventListener('keydown',event=>{
+ if(event.key!=='Escape'||dialog.open)return;
+ for(const menu of document.querySelectorAll('.budget-nav-more[open],.home-actions>details[open]')){
+  menu.open=false;
+  menu.firstElementChild.focus();
+ }
+});
+function home(){
+ const model=budgetHomeView(data,summary,today);
+ if(!model)return;
+ const board=el('div',undefined,'home-board');
+ root.append(board);
+ homeTools(board,model.month);
+ const card=section('今あと使えるカード額',board);
+ card.classList.add('home-card-room');
+ renderCardFunding(card,{compact:true,scenarioIndex:homeOffset});
+ homeFundingPanel(section('次の支払い・資金準備',board),model);
+ homeMonthlyPanel(section(monthLabel(model.month)+'の収支',board),model);
+ homeAccountsPanel(section('口座・現金',board),model);
+ homeCardsPanel(section('カード利用・請求',board),model);
+ homeReviewPanel(section('次に確認すること',board),model);
+ const more=homeDetails(board,'日別の支出・引落月で見る収支・購入予定','home-more');
+ more.classList.add('home-extras');
+ const daily=homeDetails(more,'日別の支出','home-daily');
+ dailyTotal(daily);
+ spendingMonths(homeDetails(more,'引落月で見る収支・繰り越し','home-basis'));
+ purchaseListMetrics(homeDetails(more,'購入予定を考慮した見込み','home-purchases'));
+ more.append(button('生活費・繰越確保額を設定',()=>fundsForm(model.month)));
 }
 function categoryPicker(host,initial={},csv=false,income=false){
  const names=(income&&data.categories.income||Object.keys(data.categories.tree)).filter(name=>csv||!data.categories.hidden.includes(name)||name===initial.category);
@@ -1036,8 +1145,8 @@ function entriesPage(){
   }
   const scope=entryFilters.annualScope;
   directed.replaceChildren();
-  if(scope)directed.append(el('span',scope.label+'（年間一覧から）','badge'),
-   button('年間一覧へ戻る',()=>openBudgetTab('annual')),button('年間一覧の絞り込みを解除',()=>{
+  if(scope)directed.append(el('span',scope.label+(scope.from==='home'?'（ホームから）':'（年間一覧から）'),'badge'),
+   button(scope.from==='home'?'ホームへ戻る':'年間一覧へ戻る',()=>openBudgetTab(scope.from||'annual')),button('絞り込みを解除',()=>{
     delete entryFilters.annualScope;
     controls.category.value='';
     draw();
@@ -1945,62 +2054,69 @@ function cardFundingAction(item){
  return button('予定を確認',()=>openBudgetTab('plans'));
 }
 
-function renderCardFunding(host){
+function renderCardFunding(host,{compact=false,scenarioIndex=0}={}){
  const view=summary.cardAvailability;
  if(!view)return;
  host.classList.add('budget-card-funding');
- const tools=el('div',undefined,'card-funding-tools');
- const selectMonth=select(tools,'利用する月',[[0,'今月'],[1,'翌月']],String(cardUseMonth));
- const shortcut=button('利用を仮登録',()=>provisionalCardForm(),'primary');
- tools.append(shortcut);
- host.append(tools);
+ let selectMonth;
+ if(!compact){
+  const tools=el('div',undefined,'card-funding-tools');
+  selectMonth=select(tools,'利用する月',[[0,'今月'],[1,'翌月']],String(cardUseMonth));
+  tools.append(button('利用を仮登録',()=>provisionalCardForm(),'primary'));
+  host.append(tools);
+ }
  const body=el('div');
  host.append(body);
  let expanded=false;
  const draw=()=>{
   body.replaceChildren();
-  const scenario=view.scenarios[cardUseMonth];
+  const scenario=view.scenarios[compact?scenarioIndex:cardUseMonth];
   const allowed=scenario.options.filter(item=>item.eligible&&scenario.usable>0);
   const display=scenario.usable===null?'算出不可／要確認':yen(scenario.usable);
   const result=el('div',undefined,'budget-result');
   body.append(result);
   const calc=details(body,'計算根拠・確認事項'+(view.issues.length?'（'+view.issues.length+'件）':''));
-  calc.open=expanded;
-  calc.ontoggle=()=>{expanded=calc.open;};
+  calc.id=compact?'home-card-calculation':'card-calculation';
+  calc.open=compact?homeExpanded.has(calc.id):expanded;
+  calc.ontoggle=()=>{expanded=calc.open;if(compact)rememberHomeDetails(calc,calc.id);};
+  if(compact)result.append(el('small','基準日 '+view.asOf+' ／ '+scenario.date+'利用分','muted'));
   metric(result,'PINK6464・VISA6325 共通の使用可能額',scenario.usable,{display,
    state:scenario.usable===null?'要確認':view.shortage?'不足':scenario.usable===0?'追加利用を保留':'現残高で準備できる額',detail:calc});
+  if(compact&&(view.issues.length||view.shortage))result.append(el('small',view.issues.length?'未確認 '+view.issues.length+'件':'資金不足あり','home-card-review'));
   if(scenario.provisional!==null&&(scenario.usable===null||scenario.provisional!==scenario.usable)){
    metric(result,'登録済み予定を反映した暫定額',scenario.provisional,{state:'入金・振替を確認'});
   }
-  if(view.shortage>0)result.append(el('p','追加利用前に資金準備が必要です。','notice'));
-  else if(scenario.conditional)result.append(el('p','予定の入金・振替が実行されるまで、追加利用の原資にできません。','notice'));
+  if(view.shortage>0&&!compact)result.append(el('p','追加利用前に資金準備が必要です。','notice'));
+  else if(scenario.conditional&&!compact)result.append(el('p','予定の入金・振替が実行されるまで、追加利用の原資にできません。','notice'));
   if(allowed.length)result.append(el('p',allowed.length===2?'どちらのカードでも、2枚の追加利用合計をこの金額以内に。':
    view.cardData.find(card=>card.id===allowed[0].id).name+'の利用に限ります。','muted'));
-  body.append(el('p','2枚の利用済み合計 '+yen(scenario.totals.used)+' ／ うち未確定・仮登録 '+yen(scenario.totals.unconfirmed),'muted'));
-  const table=recordTable(body,[['カード','title'],['利用日と引落見込','date'],['利用済み','money'],['未確定・仮登録','money'],['追加利用','status']],
-   {classes:'responsive-records'});
-  for(const option of scenario.options){
-   const card=view.cardData.find(item=>item.id===option.id);
-   const cycle=option.valid?scenario.date+' → '+option.month+'請求／'+option.dueDate+'引落見込・'+payName(option.accountId):'利用日 '+scenario.date+' ／ 引落設定を確認';
-   recordRow(table,[button(card.name,()=>{const detail=document.getElementById('card-bills-'+card.id);detail.open=true;detail.scrollIntoView({block:'nearest'});},'value-detail'),
-    cycle,yen(option.used.used),yen(option.used.unconfirmed),allowed.includes(option)?'共通枠で利用可':scenario.usable===null?'要確認':'保留']);
-   const bills=details(body,card.name+' の請求・仮登録を確認');
-   if(option.valid){
-    const r=row(bills,'追加利用前の引落日残高見込',yen(option.beforeIncome),option.dueDate+' ／ 引落・出金反映後、同日の入金前');
-    if(option.reserved>0)r.append(el('small','この口座で確保する積立 '+yen(option.reserved),'muted'));
-    r.append(button('口座の資金繰りを見る',()=>openBudgetTab('funding')));
+  if(!compact){
+   body.append(el('p','2枚の利用済み合計 '+yen(scenario.totals.used)+' ／ うち未確定・仮登録 '+yen(scenario.totals.unconfirmed),'muted'));
+   const table=recordTable(body,[['カード','title'],['利用日と引落見込','date'],['利用済み','money'],['未確定・仮登録','money'],['追加利用','status']],
+    {classes:'responsive-records'});
+   for(const option of scenario.options){
+    const card=view.cardData.find(item=>item.id===option.id);
+    const cycle=option.valid?scenario.date+' → '+option.month+'請求／'+option.dueDate+'引落見込・'+payName(option.accountId):'利用日 '+scenario.date+' ／ 引落設定を確認';
+    recordRow(table,[button(card.name,()=>{const detail=document.getElementById('card-bills-'+card.id);detail.open=true;detail.scrollIntoView({block:'nearest'});},'value-detail'),
+     cycle,yen(option.used.used),yen(option.used.unconfirmed),allowed.includes(option)?'共通枠で利用可':scenario.usable===null?'要確認':'保留']);
+    const bills=details(body,card.name+' の請求・仮登録を確認');
+    if(option.valid){
+     const r=row(bills,'追加利用前の引落日残高見込',yen(option.beforeIncome),option.dueDate+' ／ 引落・出金反映後、同日の入金前');
+     if(option.reserved>0)r.append(el('small','この口座で確保する積立 '+yen(option.reserved),'muted'));
+     r.append(button('口座の資金繰りを見る',()=>openBudgetTab('funding')));
+    }
+    bills.id='card-bills-'+card.id;
+    for(const item of card.bills){
+     const r=row(bills,item.month+'請求',item.confirmed==null?(item.projected==null?'未確認':yen(item.projected)+'（暫定）'):yen(item.confirmed),
+      item.dueDate+' ／ '+(item.accountId?payName(item.accountId):'口座未設定')+' ／ '+(item.status==='confirmed'?'引落済み':item.confirmed==null?'請求未確定':'請求額確定'));
+     r.append(cardFundingAction({kind:'bill',id:item.id}));
+    }
+    for(const entry of card.unsettled){
+     const r=row(bills,entry.name,yen(entry.amount),entry.date+' ／ '+(entry.billing?.status==='pending'?'請求月未確定':'仮登録・引落見込 '+(entry.dueDate||'未確認')));
+     r.append(cardFundingAction({kind:'entry',id:entry.id}));
+    }
+    if(!card.bills.length&&!card.unsettled.length)bills.append(el('p','対象期間に登録済みの請求・仮登録はありません。','muted'));
    }
-   bills.id='card-bills-'+card.id;
-   for(const item of card.bills){
-    const r=row(bills,item.month+'請求',item.confirmed==null?(item.projected==null?'未確認':yen(item.projected)+'（暫定）'):yen(item.confirmed),
-     item.dueDate+' ／ '+(item.accountId?payName(item.accountId):'口座未設定')+' ／ '+(item.status==='confirmed'?'引落済み':item.confirmed==null?'請求未確定':'請求額確定'));
-    r.append(cardFundingAction({kind:'bill',id:item.id}));
-   }
-   for(const entry of card.unsettled){
-    const r=row(bills,entry.name,yen(entry.amount),entry.date+' ／ '+(entry.billing?.status==='pending'?'請求月未確定':'仮登録・引落見込 '+(entry.dueDate||'未確認')));
-    r.append(cardFundingAction({kind:'entry',id:entry.id}));
-   }
-   if(!card.bills.length&&!card.unsettled.length)bills.append(el('p','対象期間に登録済みの請求・仮登録はありません。','muted'));
   }
   calc.append(el('p','基準日 '+view.asOf+' ／ 対象期間 '+view.through+' 末まで。引落日とその後の残高が足りる範囲で、家計全体の確保額も残します。','muted'),
    el('p','未入金の収入・未実行の振替入金・未回収の立替金は、使用可能額の原資に含めません。振替予定は移動元で確保します。同日の引落は入金より先に計算します。','muted'));
@@ -2034,7 +2150,7 @@ function renderCardFunding(host){
   const budget=details(calc,'給与・手当の生活予算上の内訳');
   nextCardBudget(budget);
  };
- selectMonth.onchange=()=>{cardUseMonth=Number(selectMonth.value);draw();};
+ if(selectMonth)selectMonth.onchange=()=>{cardUseMonth=Number(selectMonth.value);draw();};
  draw();
 }
 

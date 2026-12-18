@@ -425,3 +425,55 @@ nav button:nth-child(9)::before{content:'▥'}nav button:nth-child(10)::before{c
 .budget-card-funding details {
  scroll-margin-block: .8rem;
 }
+
+.annual-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem 1rem; }
+.annual-controls label { margin: 0; }
+.annual-controls select { min-width: 7rem; }
+.annual-scroll {
+ overflow: auto;
+ max-height: min(68dvh, 52rem);
+ max-width: 100%;
+ border: 1px solid var(--line, #ede2e8);
+ border-radius: .55rem;
+ background: #fff;
+}
+.annual-table {
+ width: 100%;
+ min-width: 70rem;
+ border-collapse: separate;
+ border-spacing: 0;
+ font-variant-numeric: tabular-nums;
+}
+.annual-table th, .annual-table td { padding: .26rem .45rem; border-bottom: 1px solid #eee5eb; }
+.annual-table thead th { background: #f6ebf1; position: sticky; top: 0; z-index: 2; text-align: right; }
+.annual-table thead small { display: block; font-weight: normal; }
+.annual-table tr > :first-child {
+ position: sticky;
+ left: 0;
+ z-index: 1;
+ background: #fff;
+ width: 12.5rem;
+ min-width: 8.4rem;
+ text-align: left;
+}
+.annual-table thead tr > :first-child { z-index: 3; background: #f6ebf1; }
+.annual-table td { white-space: nowrap; text-align: right; }
+.annual-table td:last-child { font-weight: 650; }
+.annual-table .annual-emphasis > * { background: #fcf2f7; font-weight: 700; }
+.annual-table .annual-indent { padding-inline-start: .9rem; }
+.annual-table .annual-toggle, .annual-table .annual-value {
+ border: none;
+ background: transparent;
+ color: inherit;
+ margin: 0;
+ padding: .1rem .18rem;
+ min-height: 1.7rem;
+ text-align: inherit;
+ font: inherit;
+}
+.annual-table .annual-value { text-decoration: underline; text-underline-offset: .17em; }
+.annual-table .annual-toggle { width: 100%; }
+@media (max-width: 560px) {
+ .annual-table tr > :first-child { width: 8.5rem; max-width: 8.5rem; overflow-wrap: anywhere; }
+ .annual-table .annual-value, .annual-table .annual-toggle { min-height: 2.15rem; }
+}

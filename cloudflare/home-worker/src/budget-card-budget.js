@@ -8,7 +8,7 @@ export const incomeDefaults = [
  {id:'maintenance',name:'養育費',amount:25000,frequency:'monthly',receiptOffset:0},
 ].map(row=>({...row,enabled:true,day:null,accountId:''}));
 const sum=rows=>rows.reduce((n,row)=>n+row.amount,0);
-const kindOf=row=>{
+export const incomeKind=row=>{
  const label=[row.name,row.memo,row.category,...(row.splits||[]).flatMap(p=>[p.category,p.middle])].filter(Boolean).join(' ').normalize('NFKC');
  if(/児童扶養手当/.test(label))return 'support';
  if(/児童手当/.test(label))return 'child';
@@ -44,13 +44,13 @@ export function nextCardBudget(state,funds,cards,savings,asOf) {
   const benefit=['child','support'].includes(rule.id);
   if(!scheduled.length&&(managedRule||!applies(rule,receiptMonth)||override?.enabled===false))continue;
   if(scheduled.length&&scheduled.every(plan=>plan.status==='cancelled'))continue;
-  const candidate=row=>kindOf(row)==='other'&&row.amount===selected.amount&&(!selected.accountId||(row.payment||row.to)===selected.accountId);
-  const matches=row=>row.ruleId?row.budgetKey===rule.id:scheduledIds.has(row.id)||(benefit?['child','support','benefit'].includes(kindOf(row)):kindOf(row)===rule.id)||candidate(row);
+  const candidate=row=>incomeKind(row)==='other'&&row.amount===selected.amount&&(!selected.accountId||(row.payment||row.to)===selected.accountId);
+  const matches=row=>row.ruleId?row.budgetKey===rule.id:scheduledIds.has(row.id)||(benefit?['child','support','benefit'].includes(incomeKind(row)):incomeKind(row)===rule.id)||candidate(row);
   const posted=actual.filter(e=>!consumedActual.has(e.id)&&e.date.slice(0,7)===receiptMonth&&matches(e));
   const plans=pending.filter(p=>!consumedPlans.has(p.id)&&p.date.slice(0,7)===receiptMonth&&matches(p));
   posted.forEach(e=>consumedActual.add(e.id));plans.forEach(p=>consumedPlans.add(p.id));
   if([...posted,...plans].some(candidate))issues.add('incomeConflict');
-  if(benefit&&[...posted,...plans].some(r=>!['benefit',rule.id].includes(kindOf(r))))issues.add('benefitConflict');
+  if(benefit&&[...posted,...plans].some(r=>!['benefit',rule.id].includes(incomeKind(r))))issues.add('benefitConflict');
   // Actual income supersedes the estimate, including when the actual amount/date differs.
   // An unresolved old plan is never added on top of the posted amount.
   let amount,date,accountId,status,sourceIds;

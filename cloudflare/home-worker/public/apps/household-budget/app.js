@@ -6,7 +6,7 @@ import {dailySpending} from './daily-spending.js';
 const $=id=>document.getElementById(id),root=$('app'),dialog=$('dialog');
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const pages=[
- ['home','ホーム'],['funding','資金繰り'],['entries','収支'],['accounts','口座'],['cards','カード'],['plans','予定'],
+ ['home','ホーム'],['annual','年間一覧'],['funding','資金繰り'],['entries','収支'],['accounts','口座'],['cards','カード'],['plans','予定'],
  ['fixed','固定費'],['advances','立替'],['savings','積立'],['stats','集計'],['settings','設定'],['purchases','購入予定'],
 ];
 const pageFromURL=()=>pages.find(([id])=>id===new URL(location.href).searchParams.get('tab'))?.[0]||'home';
@@ -19,6 +19,8 @@ let accountViewMonth='',fundingMonth='',loadSequence=0,cardUseMonth=0;
 let showScheduleHistory=false;
 const expandedFixedGroups=new Set(), cardStatementMonths=new Map();
 let entryFilters={};
+let annualYear='', annualPosition={top:0,left:0,page:0};
+const annualExpanded=new Set();
 const defaultPeople=['自分','長女','次女','祖父','祖母','犬','家族共通','その他'];
 const spendingKinds=['計画的','予定外','突発的'];
 const discardCancelled=Symbol('discard-cancelled');
@@ -73,7 +75,7 @@ function modal(title){
  draftStart=draftValues();
  queueMicrotask(()=>{if(heading.isConnected)draftStart=draftValues();});
 }
-function closePrivate(){data=null;summary=null;expandedFixedGroups.clear();cardStatementMonths.clear();entryFilters={};advanceFilters={status:''};returnTo=null;draftStart='';root.replaceChildren();dialog.replaceChildren();if(dialog.open)dialog.close();}
+function closePrivate(){annualExpanded.clear();annualPosition={top:0,left:0,page:0};annualYear='';data=null;summary=null;expandedFixedGroups.clear();cardStatementMonths.clear();entryFilters={};advanceFilters={status:''};returnTo=null;draftStart='';root.replaceChildren();dialog.replaceChildren();if(dialog.open)dialog.close();}
 async function request(path='',method='GET',value){const r=await fetch(api+path,{method,cache:'no-store',headers:{'Content-Type':'application/json',...(userId?{'X-Budget-User':userId}:{})},body:value===undefined?undefined:JSON.stringify(value)});let payload;try{payload=await r.json();}catch{throw Error('応答を確認できません。同じ操作を重ねず、再試行してください。');}if(r.status===401||r.status===403){closePrivate();throw Error(payload.error||'HOME本人のログインを確認してください');}if(!r.ok){const e=Error(payload.error||'操作できませんでした');e.status=r.status;throw e;}return payload;}
 const pendingKey=()=> 'budget-pending:'+userId;
 function pending(){try{return JSON.parse(sessionStorage.getItem(pendingKey())||'null')||inMemoryPending;}catch{return inMemoryPending;}}
@@ -168,8 +170,8 @@ function dateCell(value){
  date.dateTime=value;return date;
 }
 function details(host,title){const d=el('details');d.append(el('summary',title));host.append(d);return d;}
-async function load(){const sequence=++loadSequence;const value=await request('?'+new URLSearchParams({...(month?{month}:{}),...(tab==='accounts'?{accountMonth:accountViewMonth||today.slice(0,7)||'current'}:{}),...(tab==='home'||tab==='funding'?{accountMonth:tab==='funding'?fundingMonth||'current':'current',funding:'1'}:{}),...(['home','cards','purchases'].includes(tab)?{cardFunding:'1'}:{}),basis}));if(sequence!==loadSequence)return;if(userId&&userId!==value.userId){closePrivate();inMemoryPending=null;spendingDate='';accountViewMonth='';fundingMonth='';cardUseMonth=0;}userId=value.userId;calendarStatus=value.calendar||{enabled:false,pending:0};data=value.data;summary=value.summary;revision=value.revision;today=value.today;month=month||today.slice(0,7);
- if(!pending()){for(const targetMonth of summary.generation||[]){try{await send('plans.generate',{month:targetMonth});return load();}catch(e){if(e.status!==409)throw e;break;}}}render();await openBudgetLink();}
+async function load(){const sequence=++loadSequence;const value=await request('?'+new URLSearchParams({...(month?{month}:{}),...(tab==='accounts'?{accountMonth:accountViewMonth||today.slice(0,7)||'current'}:{}),...(tab==='home'||tab==='funding'?{accountMonth:tab==='funding'?fundingMonth||'current':'current',funding:'1'}:{}),...(['home','cards','purchases'].includes(tab)?{cardFunding:'1'}:{}),...(tab==='annual'?{annualYear:annualYear||new URL(location.href).searchParams.get('year')||'current'}:{}),basis}));if(sequence!==loadSequence)return;if(userId&&userId!==value.userId){closePrivate();inMemoryPending=null;spendingDate='';accountViewMonth='';fundingMonth='';cardUseMonth=0;}userId=value.userId;calendarStatus=value.calendar||{enabled:false,pending:0};data=value.data;summary=value.summary;revision=value.revision;today=value.today;month=month||today.slice(0,7);
+ if(tab!=='annual'&&!pending()){for(const targetMonth of summary.generation||[]){try{await send('plans.generate',{month:targetMonth});return load();}catch(e){if(e.status!==409)throw e;break;}}}render();await openBudgetLink();}
 function nextMonth(m){const [y,n]=m.split('-').map(Number);return new Date(Date.UTC(y,n,1)).toISOString().slice(0,7);}
 function render(){
  root.classList.toggle('budget-home-layout',tab==='home');
@@ -181,7 +183,7 @@ function render(){
  }));
  const unfinished=pending();if(unfinished){const s=section('前回の操作を確認してください');s.append(el('p','通信が途切れた可能性があります。同じ操作番号で再試行するため二重には反映しません。','notice'),button('前回と同じ内容で再試行',async()=>{await send(unfinished.command.type,unfinished.command.data,unfinished.eventId,unfinished);await load();},'primary'));return;}
  if(!data.startDate&&tab==='home'){const s=section('残高管理はまだ開始していません');s.append(el('p','既存の収支を引き継いでも、口座残高へは自動反映しません。開始日の取引前残高とカード未払金を確認してから開始します。','notice'),button('開始残高を設定',startForm,'primary'),button('既存のデータを引き継ぐ',importForm));}
- if(tab==='home')home();if(tab==='funding')fundingPage();if(tab==='entries')entriesPage();if(tab==='accounts')accountsPage();if(tab==='plans')cashPlansPage();if(tab==='purchases')purchaseListPage();if(tab==='fixed')fixedPage();if(tab==='cards')cardsPage();if(tab==='advances')advancesPage();if(tab==='savings')savingsPage();if(tab==='stats')statsPage();if(tab==='settings')settingsPage();}
+ if(tab==='home')home();if(tab==='annual')annualPage();if(tab==='funding')fundingPage();if(tab==='entries')entriesPage();if(tab==='accounts')accountsPage();if(tab==='plans')cashPlansPage();if(tab==='purchases')purchaseListPage();if(tab==='fixed')fixedPage();if(tab==='cards')cardsPage();if(tab==='advances')advancesPage();if(tab==='savings')savingsPage();if(tab==='stats')statsPage();if(tab==='settings')settingsPage();}
 function dailyTotal(host){
  const box=el('section',undefined,'card');
  const title=el('h2'), controls=el('div',undefined,'pay-buttons');
@@ -225,16 +227,22 @@ function dailyTotal(host){
 async function openBudgetTab(name,{account='',push=true}={}){
  if(push&&(busy||savingForm||hasPageDraft()&&!confirmDiscard()))return;
  const changed=tab!==name;
+ if(changed&&tab==='annual'){
+  const grid=root.querySelector('.annual-scroll');
+  if(grid)annualPosition={top:grid.scrollTop,left:grid.scrollLeft,page:window.scrollY};
+ }
  if(push&&!changed&&!account)return;
  if(changed&&push){
   const url=new URL(location.href);
   url.searchParams.delete('source');
+  if(name==='annual'&&annualYear)url.searchParams.set('year',annualYear);
+  if(name!=='annual')url.searchParams.delete('year');
   if(name==='home')url.searchParams.delete('tab');else url.searchParams.set('tab',name);
   history.pushState(null,'',url);
  }
  tab=name;accountId=account;month=today.slice(0,7);basis='date';
  await load();
- if(changed&&!account&&tab===name)window.scrollTo(0,0);
+ if(changed&&!account&&tab===name)window.scrollTo(0,name==='annual'?annualPosition.page:0);
 }
 window.addEventListener('popstate',()=>{
  if(!data)return;
@@ -1008,12 +1016,14 @@ function entriesPage(){
  count.setAttribute('role','status');
  const amounts=details(s,'検索結果の金額');
  const amountList=el('div',undefined,'transaction-amounts');amounts.append(amountList);
- const list=el('div');s.append(count,list);
+ const list=el('div');
+ const directed=el('div',undefined,'record-actions');
+ s.append(directed,count,list);
  const draw=()=>{
   monthInput.disabled=period.value==='all';
   const selectedMonth=monthInput.value||today.slice(0,7);
   const filter=Object.fromEntries(Object.entries(controls).map(([key,input])=>[key,key==='unorganized'?input.checked:input.value]));
-  entryFilters={...filter,period:period.value,month:selectedMonth,search:search.value,expanded:advanced.open,visibleLimit:entryFilters.visibleLimit};
+  entryFilters={...filter,period:period.value,month:selectedMonth,search:search.value,expanded:advanced.open,visibleLimit:entryFilters.visibleLimit,annualScope:entryFilters.annualScope};
   const {totals,breakdown}=monthlyTransactions(all,selectedMonth,today);
   const totalsGrid=el('div',undefined,'transaction-summary');
   headline.replaceChildren(el('p',monthLabel(selectedMonth)+'の収支（利用日・取引日基準）','muted'),totalsGrid,
@@ -1024,7 +1034,16 @@ function entriesPage(){
    if(totals[key]<0)control.classList.add('negative');
    totalsGrid.append(control);
   }
-  const found=filterTransactions(all,{...filter,month:period.value==='all'?'':selectedMonth,search:search.value},payName);
+  const scope=entryFilters.annualScope;
+  directed.replaceChildren();
+  if(scope)directed.append(el('span',scope.label+'（年間一覧から）','badge'),
+   button('年間一覧へ戻る',()=>openBudgetTab('annual')),button('年間一覧の絞り込みを解除',()=>{
+    delete entryFilters.annualScope;
+    controls.category.value='';
+    draw();
+   }));
+  const source=scope?all.filter(record=>scope.refs.has(record.id)):all;
+  const found=filterTransactions(source,{...filter,month:period.value==='all'?'':selectedMonth,search:search.value},payName);
   visibleEntries=found.filter(row=>row.entryId&&row.status!=='cancelled').map(row=>entries.get(row.entryId)).filter(e=>e&&!['income','recovery'].includes(e.type));
   count.textContent=found.length.toLocaleString('ja-JP')+'件';
   const sums=new Map();
@@ -1068,7 +1087,10 @@ function entriesPage(){
   list.append(loadMore);
   appendRows(0,entryFilters.visibleLimit||100);
  };
- const refilter=()=>{entryFilters.visibleLimit=100;draw();};
+ const refilter=event=>{
+  if(event?.target===period||event?.target===monthInput||event?.target===controls.category)delete entryFilters.annualScope;
+  entryFilters.visibleLimit=100;draw();
+ };
  for(const input of [period,monthInput,search,...Object.values(controls)])input[input===search||input===controls.amount?'oninput':'onchange']=refilter;
  draw();
  const daily=details(root,'日別の利用額を確認');dailyTotal(daily);
@@ -1255,6 +1277,254 @@ function accountFigures(a,projection,view,mode='all'){
   button('全期間の収支明細',()=>openAccountRecords(a.id)),
   button('振替履歴を探す',()=>openAccountRecords(a.id,'transfer'))));
 }
+function annualPage(){
+ const model=summary.annual;
+ const host=section('年間収支一覧');
+ if(!model)return;
+ annualYear=String(model.year);
+ const toolbar=el('div',undefined,'annual-controls');
+ const picker=select(toolbar,'表示する年',Array.from({length:model.max-model.min+1},(_,index)=>{
+  const year=model.max-index;
+  return [year,year+'年'];
+ }),annualYear);
+ picker.onchange=async()=>{
+  annualYear=picker.value;
+  annualPosition={top:0,left:0,page:0};
+  const url=new URL(location.href);
+  url.searchParams.set('year',annualYear);
+  history.replaceState(null,'',url);
+  await load();
+ };
+ toolbar.append(el('p','単位 円 ／ 実績は '+model.asOf+' まで','muted'));
+ host.append(toolbar,el('p','収支は利用・取引日、請求は請求月、引落と口座は入出金日が基準です。残高の年計列は12月末を表示します。','muted'));
+ const area=el('div',undefined,'annual-scroll');
+ area.tabIndex=0;
+ area.setAttribute('role','region');
+ area.setAttribute('aria-label','12か月の年間収支表');
+ host.append(area);
+ const table=el('table',undefined,'annual-table');
+ area.append(table);
+ const head=el('thead'), tr=el('tr');
+ head.append(tr);
+ table.append(head);
+ for(const [index,label] of ['項目',...model.months.map((_,index)=>(index+1)+'月'),'年間合計'].entries()){
+  const th=el('th',label);th.scope='col';
+  const coverage=model.months[index-1]?.coverage;
+  if(coverage)th.append(el('small',{actual:'実績',partial:'当月',future:'将来',missing:'記録なし'}[coverage]));
+  tr.append(th);
+ }
+ const body=el('tbody');
+ table.append(body);
+ const shown=(amount,state,placeholder)=>{
+  if(amount==null)return placeholder||'—';
+  const label=amount.toLocaleString('ja-JP');
+  return state?label+' '+state:label;
+ };
+ const cell=(amount,action=null,state='',placeholder='')=>({amount,action,state,placeholder});
+ const total=values=>{
+  const known=values.filter(item=>item.amount!=null);
+  return cell(known.length?known.reduce((n,item)=>n+item.amount,0):null,null,
+   known.some(item=>['暫定','要確認','未確認あり'].includes(item.state))||values.some(item=>item.placeholder==='金額未確認')?'要確認':
+    known.some(item=>item.state==='予定')?'予定':'');
+ };
+ const rows=[];
+ function add(key,label,values,{parent='',emphasis=false,closing=false}={}){
+  rows.push({key,label,values,parent,emphasis,closing});
+ }
+ function addGroup(key,label,parent=''){rows.push({key,label,parent,group:true});}
+ const periods=model.months;
+ const all=budgetTransactions(data,summary),byId=new Map(all.map(record=>[record.id,record]));
+ const openEntries=(label,refs,selected,category='')=>{
+  entryFilters={period:'month',month:selected,category,expanded:!!category,annualScope:{refs:new Set(refs),label}};
+  return openBudgetTab('entries');
+ };
+ function baseActual(period,key,label){
+  const hasRecord=period.coverage==='actual'||period.coverage==='partial'||period.refs[key].length;
+  return cell(hasRecord?period.totals[key]:null,hasRecord?()=>openEntries(label,period.refs[key],period.month):null,
+   period.coverage==='partial'?'途中':'',period.coverage==='future'?'将来':'記録なし');
+ }
+ for(const [key,label] of [['income','収入合計'],['expense','支出合計'],['balance','月間収支']]){
+  add(key,label,periods.map(m=>baseActual(m,key,label)),{emphasis:true});
+ }
+ const definitions=new Map(periods.flatMap(m=>m.groups).map(group=>[group.id,group]));
+ function groupRow(key,label,parent,category=''){
+  add(key,label,periods.map(m=>{
+   const data=m.groups.find(group=>group.id===key);
+   return cell(data?.amount??null,data?()=>openEntries(label,data.refs,m.month,category):null);
+  }),{parent});
+ }
+ addGroup('income-details','収入の内訳');
+ for(const [id,label] of [['salary','給与（入金月）'],['child','児童手当'],['support','児童扶養手当'],['benefit','その他の手当'],['maintenance','養育費'],['other','その他収入']]){
+  groupRow('income:'+id,label,'income-details');
+ }
+ add('salary-allocated','給与（生活予算への割当月）',periods.map(m=>cell(m.salaryBudget.amount,
+  m.salaryBudget.refs.length?()=>annualRecords(m.month+'の生活予算に使う給与',m.salaryBudget.refs,byId):null)),{parent:'income-details'});
+ add('salary-plans','給与の予算割当（予定）',periods.map(m=>annualPlanCell(m.salaryBudget.planned,m.month)),{parent:'income-details'});
+ add('income-plans','未確定の入金予定',periods.map(m=>annualPlanCell(m.incomePlans,m.month,m.incomeReviews)));
+ addGroup('expense-details','支出の内訳');
+ for(const [id,label] of [['fixed','固定費'],['variable','変動費'],['special','特別支出']]){
+  groupRow('expense:'+id,label,'expense-details');
+ }
+ addGroup('categories','カテゴリ別','expense-details');
+ const sorted=prefix=>[...definitions.values()].filter(item=>item.id.startsWith(prefix)).sort((a,b)=>a.name.localeCompare(b.name,'ja'));
+ for(const group of sorted('category:')){
+  groupRow(group.id,group.name,'categories',group.name);
+  for(const middle of sorted('middle:').filter(item=>item.parent===group.id))groupRow(middle.id,middle.name,group.id,group.name);
+ }
+ for(const [rootKey,label,prefix] of [['people','対象者別','person:'],['spending-kinds','支出区分別','spending:']]){
+  addGroup(rootKey,label,'expense-details');
+  for(const item of sorted(prefix))groupRow(item.id,item.name,rootKey);
+ }
+ for(const card of model.cards){
+  for(const [key,label,mode] of [
+   ['confirmed','請求確定額','bill'],['used','利用額','used'],['pending','うち請求月未確定・仮登録','pending'],
+   ['unconfirmed','未確定の請求見込','bill'],['paid','実引落額','paid'],
+  ]){
+   add(card.id+':'+key,card.name+' '+label,periods.map(m=>{
+    const item=m.cards.find(row=>row.id===card.id);
+    const amount=item[key];
+    const unknown=key==='unconfirmed'&&item.unknown;
+    const action=amount!=null||unknown?()=>annualCardMonth(card,item,m.month,mode,byId):null;
+    return cell(amount,action,unknown?'未確認あり':key==='unconfirmed'&&amount!=null?'暫定':'',
+     unknown?'金額未確認':key==='confirmed'?'未確認':'—');
+   }),['confirmed','used'].includes(key)?{emphasis:key==='confirmed'}:{parent:card.id+'-details'});
+   if(key==='used')addGroup(card.id+'-details',card.name+' 未確定・引落の内訳');
+  }
+ }
+ for(const [id,label,accounts] of [['all','月末口座・現金残高',model.accounts],
+  ['cash','現金の月末合計',model.accounts.filter(account=>account.kind==='cash')]]){
+  add('balance:'+id,label,periods.map(m=>{
+   const records=m.accounts.filter(account=>accounts.some(item=>item.id===account.id));
+   const known=records.filter(account=>account.end!=null);
+   return cell(known.length?known.reduce((sum,item)=>sum+item.end,0):null,()=>annualAccounts(label,records,m.month),
+    known.length<records.length&&known.length?'一部未設定':known.some(item=>item.state==='review')?'要確認':
+    known.some(item=>item.state==='forecast')?'見込':'','未設定');
+  }),{emphasis:true,closing:true});
+  if(id==='cash')addGroup('cash-details','現金・銀行口座別の内訳');
+ }
+ for(const account of model.accounts){
+  const accountKey='account:'+account.id;
+  for(const [key,label] of [['end','月末残高'],['opening','月初残高'],['in','入金実績'],['out','出金実績'],
+   ['plannedIn','入金予定'],['plannedOut','出金予定'],['carry','翌月繰越']]){
+   add(accountKey+':'+key,key==='end'?account.name+' '+label:label,periods.map(m=>{
+    const item=m.accounts.find(row=>row.id===account.id);
+    const stock=['end','opening','carry'].includes(key);
+    const planned=key.startsWith('planned');
+    const value=planned?item[key]||null:m.coverage==='future'&&!stock?null:item[key];
+    const state=stock&&value!=null?(item.state==='review'?'要確認':item.state==='forecast'?'見込':''):planned&&value!=null?'予定':'';
+    return cell(value,()=>annualAccountMonth(account,item,m.month),state,item.end==null?'未設定':'—');
+   }),{closing:['end','opening','carry'].includes(key),parent:key==='end'?'cash-details':accountKey+'-details'});
+   if(key==='end')addGroup(accountKey+'-details',account.name+'の入出金内訳','cash-details');
+  }
+ }
+ const index=new Map(rows.map(row=>[row.key,row]));
+ const expandable=new Set(rows.map(row=>row.parent));
+ function redraw(){
+  body.replaceChildren();
+  const visible=definition=>!definition.parent||annualExpanded.has(definition.parent)&&visible(index.get(definition.parent));
+  for(const definition of rows.filter(visible)){
+   const {key,label,values,emphasis,group,closing}=definition;
+   const row=el('tr',undefined,emphasis?'annual-emphasis':'');
+   const title=el('th');title.scope='row';
+   if(expandable.has(key)){
+    const toggle=button((annualExpanded.has(key)?'▾ ':'▸ ')+label,()=>{
+     if(annualExpanded.has(key))annualExpanded.delete(key);else annualExpanded.add(key);
+     redraw();
+     body.querySelectorAll('button[data-annual-toggle]').forEach(item=>{
+      if(item.dataset.annualToggle===key)item.focus({preventScroll:true});
+     });
+    },'annual-toggle');
+    toggle.dataset.annualToggle=key;
+    toggle.setAttribute('aria-expanded',String(annualExpanded.has(key)));
+    title.append(toggle);
+   }else title.textContent=label;
+   if(definition.parent)title.classList.add('annual-indent');
+   row.append(title);
+   body.append(row);
+   if(group){const empty=el('td');empty.colSpan=13;row.append(empty);continue;}
+   const final=closing?values.at(-1):total(values);
+   for(const [offset,value] of [...values,final].entries()){
+    const {amount,action,state,placeholder}=value;
+    const text=shown(amount,state,placeholder);
+    const td=el('td',undefined,amount<0?'negative':undefined);
+    if(action){
+     const control=button(text,action,'annual-value');
+     control.setAttribute('aria-label',label+' '+(offset<12?(offset+1)+'月':'年末')+' '+text);
+     td.append(control);
+    }else td.textContent=text;
+    row.append(td);
+   }
+  }
+ }
+ redraw();
+ area.scrollTop=annualPosition.top;
+ area.scrollLeft=annualPosition.left;
+ host.append(el('p','実績の年計は記録済みの月の合計です。固定費は固定費登録に紐づく支出、特別支出は登録済みカテゴリから集計します。未分類と対象者未設定は内訳から確認できます。','muted'));
+}
+
+function annualPlanCell(items,month,review=[]){
+ const total=items.reduce((sum,item)=>sum+item.amount,0);
+ return {amount:items.length?total:null,state:review.length?'要確認':items.length?'予定':'',placeholder:review.length?'要確認':'',action:items.length||review.length?()=>{
+  modal(month+'の入金予定');
+  for(const item of [...items,...review]){
+   const r=row(dialog,item.name,yen(item.amount),item.date+' ／ '+payName(item.to)+(item.review?' ／ 未着金・照合を確認':''));
+   const plan=(data.cashPlans||[]).find(p=>p.id===item.id);
+   r.append(button(plan?'予定の詳細':'定期予定を確認',()=>plan?cashPlanDetail(plan):annualOpenTab('plans')));
+  }
+ }:null};
+}
+
+function annualOpenTab(name){
+ if(!canLeaveDialog())return;
+ if(dialog.open)dialog.close();
+ returnTo=null;
+ return openBudgetTab(name);
+}
+
+function annualRecords(label,refs,byId,host=null){
+ if(!host){modal(label);host=dialog;}
+ const records=refs.map(id=>byId.get(id)).filter(Boolean);
+ if(!records.length){host.append(el('p','対象の登録明細はありません。','muted'));return;}
+ const table=recordTable(host,[['日付','date'],['内容','title'],['金額','money'],['操作','action']],{classes:'responsive-records'});
+ for(const record of records)recordRow(table,[dateCell(record.date),record.name,yen(record.type==='refund'?-record.amount:record.amount),
+  recordActions(transactionButton(record,byId))]);
+}
+
+function annualCardMonth(card,item,month,mode,byId){
+ modal(card.name+' '+monthLabel(month)+'の'+{bill:'請求明細',used:'利用明細',pending:'未確定の利用明細',paid:'引落明細'}[mode]);
+ if(mode==='bill'){
+  for(const bill of item.bills){
+   const item=row(dialog,bill.month+'請求',yen(bill.amount),bill.date+' ／ '+(bill.confirmed?'請求確定':'請求未確定'));
+   const original=data.bills.find(saved=>saved.id===bill.id);
+   item.append(button(original?'請求・引落を確認':'カード画面を開く',()=>original?billForm(original):annualOpenTab('cards')));
+   if(bill.refs.length)annualRecords('根拠明細',bill.refs,byId,details(dialog,'請求の利用明細'));
+  }
+  if(!item.bills.length)dialog.append(el('p','対象月の請求情報が未登録です。','muted'),button('カード画面を開く',()=>annualOpenTab('cards')));
+ }else annualRecords('',item[{used:'useRefs',pending:'pendingRefs',paid:'paidRefs'}[mode]],byId,dialog);
+}
+
+function annualAccounts(label,records,month){
+ modal(monthLabel(month)+' '+label);
+ for(const item of records){
+  const account=data.accounts.find(account=>account.id===item.id);
+  if(!account)continue;
+  row(dialog,account.name,yen(item.end),{actual:'実績',forecast:'見込み',review:'登録分の見込み・要確認',missing:'未設定'}[item.state])
+   .append(button('入出金の明細',()=>annualAccountMonth(account,item,month)));
+ }
+}
+
+function annualAccountMonth(account,item,month){
+ modal(account.name+' '+monthLabel(month)+'の入出金');
+ const saved=data.accounts.find(record=>record.id===account.id);
+ const range=el('dl',undefined,'passbook-figures');
+ dialog.append(range);
+ for(const [label,amount] of [['月初残高',item.opening],['入金実績',item.in],['出金実績',item.out],
+  ['入金予定',item.plannedIn],['出金予定',item.plannedOut],['月末残高・翌月繰越',item.end]])accountMoney(range,label,amount);
+ if(item.state==='review')dialog.append(el('p','登録分の見込みです。明細にある予定・未確認の支払いを確認してください。','notice'));
+ accountStatement(dialog,saved,{...item,incomplete:item.state==='review'},{selected:month});
+ dialog.append(button('口座画面を開く',()=>annualOpenTab('accounts')));
+}
+
 function accountsPage(){
  const overview=section('口座・現金');
  overview.className='account-overview';

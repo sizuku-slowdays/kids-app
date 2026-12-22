@@ -29,6 +29,19 @@ test('budget private API isolates users, atomically retries commands and keeps i
    }
   }
  });
+ await t.test('expense preview assets reuse household budget access without a write endpoint',async()=>{
+  const base='https://cetus.fun/wagaya/apps/household-budget/expense-preview/';
+  for(const file of ['index.html','expense.js','expense.css']){
+   for(const [who,status] of [['owner',200],['family',403],['child',403],['anonymous',303]]){
+    const res=await mf.dispatchFetch(base+file,{headers:{Cookie:'__Host-home_session='+(tokens[who]||'')},redirect:'manual'});
+    assert.equal(res.status,status);
+    assert.equal(res.headers.get('Cache-Control'),'private, no-store');
+   }
+  }
+  const owner={Cookie:'__Host-home_session='+tokens.owner,Origin:'https://cetus.fun'};
+  assert.equal((await mf.dispatchFetch(base+'index.html',{method:'POST',headers:owner})).status,405);
+  assert.equal((await mf.dispatchFetch(base+'other.js',{headers:owner})).status,404);
+ });
  await t.test('operation retry is exactly-once, payload collisions and competing revisions are rejected',async()=>{const body={id:'new-account',name:'Synthetic account',kind:'bank',expectedRevision:0};const res=await Promise.all([post('account.add',body,'same-operation-id'),post('account.add',body,'same-operation-id')]);assert.deepEqual(res.map(r=>r.status),[200,200]);assert.equal((await get()).data.accounts.filter(a=>a.id==='new-account').length,1);assert.equal((await post('account.add',{...body,name:'changed'},'same-operation-id')).status,409);state=await get();const racing=await Promise.all([post('account.add',{id:'race-a',name:'Race A',kind:'bank',expectedRevision:state.revision}),post('account.add',{id:'race-b',name:'Race B',kind:'bank',expectedRevision:state.revision})]);assert.deepEqual(racing.map(r=>r.status).sort(),[200,409]);});
  await t.test('setup and ledger changes never leak via owner query parameters or caller-supplied owner IDs',async()=>{for(const id of ['pink','visa'])assert.equal((await post('card.configure',{id,accountId:'bank-0',closingDay:31,paymentDay:27,monthOffset:1})).status,200);assert.equal((await post('start',{confirm:true,startDate:date,accounts:[{id:'bank-0',amount:5000},{id:'cash',amount:100}],cards:[{id:'pink',amount:1000},{id:'visa',amount:0}]})).status,200);assert.equal((await post('transfer',{from:'bank-0',to:'cash',amount:200,date,owner_id:'other'})).status,200);state=await get();assert.equal(state.summary.accounts.find(a=>a.id==='cash').balance,300);const outsider=await call('?owner=owner','other');assert.equal(outsider.data.userId,'other');assert.equal(outsider.data.data.startDate,null);assert.equal(outsider.data.data.journal.length,0);});
  await t.test('purchase intentions use the same owner gate and never change ledger or schedules',async()=>{

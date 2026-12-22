@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>支出を入力｜HOME家計簿</title>
+  <link rel="stylesheet" href="expense.css">
+  <script type="module" src="expense.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner"><p class="wordmark">HOME <span>家計簿</span></p><span class="preview-label">プレビュー</span></div>
+  </header>
+  <main>
+    <div class="heading"><h1>支出を入力</h1><p>サンプルで試せます。本番の家計簿には保存されません。</p></div>
+    <div class="layout">
+      <form id="expense" class="editor" autocomplete="off">
+        <div class="basics">
+          <div class="amount-group">
+            <label for="amount">金額</label>
+            <div class="amount-box"><span aria-hidden="true">¥</span><input id="amount" name="amount" type="text" inputmode="numeric" placeholder="0" required maxlength="18" autofocus></div>
+          </div>
+          <label class="date-group">日付<input id="date" name="date" type="date" required></label>
+        </div>
+        <fieldset class="payments">
+          <legend>支払元</legend>
+          <div id="main-payments" class="payment-main"></div>
+          <div class="payment-secondary">
+            <div id="secondary-payment"></div>
+            <details id="other-payment">
+              <summary id="other-label">その他の支払元</summary>
+              <div id="other-payments" class="choices"></div>
+            </details>
+          </div>
+        </fieldset>
+        <fieldset class="classification">
+          <legend>カテゴリ <span class="optional">任意</span></legend>
+          <div id="category-quick" class="choices"></div>
+          <select id="category" aria-label="すべてのカテゴリ"></select>
+        </fieldset>
+        <div class="advance">
+          <label class="check-line"><input id="advance" type="checkbox" aria-controls="party-field">立替払い</label>
+          <div id="party-field" class="party-field" hidden>
+            <label>立替相手<select id="party"></select></label>
+            <label id="new-party-field" hidden>新しい相手<input id="new-party" type="text" maxlength="100" placeholder="例：兄"></label>
+          </div>
+        </div>
+        <details id="extra" class="extra">
+          <summary>詳細入力</summary>
+          <div class="extra-grid">
+            <label>利用先<input id="merchant" type="text" maxlength="500"></label>
+            <label>購入内容<input id="purchase" type="text" maxlength="500"></label>
+            <label id="middle-field" hidden>中カテゴリ<select id="middle"></select></label>
+            <label>対象者<select id="person"></select></label>
+            <label class="wide">メモ<textarea id="memo" rows="2" maxlength="2000"></textarea></label>
+            <label class="check-line wide"><input id="split" type="checkbox" aria-controls="split-field">金額を内訳に分ける</label>
+            <div id="split-field" class="wide" hidden>
+              <div id="split-rows"></div>
+              <button type="button" class="quiet" id="add-split">内訳を追加</button>
+              <output id="split-total"></output>
+            </div>
+          </div>
+        </details>
+        <div class="savebar">
+          <p id="error" role="alert" hidden></p>
+          <button id="save" type="submit">保存する</button>
+          <p id="status" role="status"></p>
+        </div>
+      </form>
+      <aside class="saved" aria-labelledby="saved-title">
+        <div class="saved-heading"><h2 id="saved-title">試した記録</h2><span id="saved-count" class="count">0件</span></div>
+        <p id="empty">保存すると、ここに記録が表示されます。</p>
+        <ul id="saved-list"></ul>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

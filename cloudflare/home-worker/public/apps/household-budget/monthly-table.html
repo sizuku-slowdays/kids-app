@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>月別家計表｜HOME家計簿</title>
+<link rel="stylesheet" href="monthly-table.css?v=20261222">
+<script type="module" src="monthly-table.js?v=20261222"></script>
+</head>
+<body>
+<header class="brand"><div><span>HOME <b>家計簿</b></span><a class="home-link" href="./">家計簿へ戻る</a></div></header>
+<main>
+  <div class="heading">
+    <h1>月別家計表</h1>
+    <div class="tools">
+      <div class="months" aria-label="表示月">
+        <button id="previous" type="button" aria-label="前月">‹</button>
+        <time id="month" aria-live="polite"></time>
+        <button id="next" type="button" aria-label="翌月">›</button>
+        <button id="current" type="button">今月</button>
+      </div>
+      <fieldset class="modes" aria-label="実績と予定">
+        <button type="button" data-mode="actual" aria-pressed="true">実績</button>
+        <button type="button" data-mode="planned" aria-pressed="false">予定</button>
+      </fieldset>
+    </div>
+  </div>
+  <div class="overview">
+    <dl id="totals" aria-live="polite"></dl>
+    <p id="basis"></p>
+  </div>
+  <div class="board">
+    <section class="income-panel" aria-labelledby="income-title">
+      <h2 id="income-title">収入一覧</h2>
+      <table id="income"><thead><tr><th scope="col">項目</th><th scope="col">金額</th></tr></thead><tbody></tbody></table>
+    </section>
+    <section class="expense-panel" aria-labelledby="expense-title">
+      <h2 id="expense-title">支出一覧</h2>
+      <table id="expenses"><thead><tr><th scope="col">支払元・項目</th><th scope="col">金額</th></tr></thead><tbody></tbody></table>
+    </section>
+    <section class="balance-panel" aria-labelledby="balance-title">
+      <h2 id="balance-title">口座・手持ち残高</h2>
+      <table id="balances"><thead><tr><th scope="col">口座・保管場所</th><th scope="col" id="balance-date">記録日</th><th scope="col" id="balance-amount">残高</th></tr></thead><tbody></tbody></table>
+    </section>
+  </div>
+  <p id="error" role="alert" hidden></p>
+</main>
+</body>
+</html>

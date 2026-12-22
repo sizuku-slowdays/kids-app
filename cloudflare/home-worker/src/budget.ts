@@ -1,3 +1,4 @@
+import {monthlyTable} from './budget-monthly-table.js';
 import {advanceReferenceLookup} from '../public/apps/household-budget/transactions.js';
 import {budgetClassificationPreview} from './budget-classification.js';
 import {fingerprint,merchantKey} from '../public/apps/household-budget/card-csv.js';
@@ -67,6 +68,10 @@ async function advanceAudit(env:BudgetEnv,owner:string,id:string){
 export async function budgetRoute(request:Request,env:BudgetEnv,userId:string,read:(request:Request,max?:number)=>Promise<any>){
  try{const url=new URL(request.url),path=url.pathname.slice('/api/household-budget'.length),method=request.method;
  if(method==='GET'&&path===''){const value=await state(env,userId),asOf=today(),month=url.searchParams.get('month')||asOf.slice(0,7),basis=url.searchParams.get('basis')==='settleMonth'?'settleMonth':'date';return json({...value,data:budgetDisplayState(value.data),userId,today:asOf,calendar:await budgetCalendarStatus(env,userId),automation:{scheduleEnabled:env.BUDGET_SCHEDULES_ENABLED==='1',calendarEnabled:env.BUDGET_CALENDAR_ENABLED==='1'},summary:budgetSummary(value.data,asOf,month,basis,{accountMonth:url.searchParams.get('accountMonth')||undefined,funding:url.searchParams.get('funding')==='1',cardFunding:url.searchParams.get('cardFunding')==='1',annualYear:url.searchParams.get('annualYear')||undefined,defaultMonthlyBenefit:monthlyBenefitDefaults(env,userId)})});}
+ if(method==='GET'&&path==='/monthly-table'){
+  const value=await state(env,userId),asOf=today(),month=url.searchParams.get('month')||asOf.slice(0,7);
+  return json({today:asOf,...monthlyTable(value.data,asOf,month)});
+ }
  if(method==='GET'&&path==='/legacy-fixed-preview'){
  const raw=await legacyData(env,userId),current=await state(env,userId),deleted=new Set((raw.deletedIds||[]).map((x:any)=>typeof x==='string'?x:x.id));
  const rules=(raw.plan?.fixedExpenses||[]).filter((r:any)=>r?.id&&!r.deletedAt);

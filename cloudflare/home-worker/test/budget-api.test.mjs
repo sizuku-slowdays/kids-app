@@ -29,6 +29,16 @@ test('budget private API isolates users, atomically retries commands and keeps i
    }
   }
  });
+ await t.test('Monthly budget is owner-only and does not write state or audit history',async()=>{
+  const before=await call('/export');
+  const response=await call('/monthly-table?month='+date.slice(0,7));
+  assert.equal(response.status,200);
+  assert.equal(response.data.month,date.slice(0,7));
+  assert.ok(Array.isArray(response.data.planned.balances));
+  assert.equal((await call('/monthly-table','child')).status,403);
+  assert.equal((await call('/monthly-table','anonymous')).status,401);
+  assert.deepEqual(await call('/export'),before);
+ });
  await t.test('operation retry is exactly-once, payload collisions and competing revisions are rejected',async()=>{const body={id:'new-account',name:'Synthetic account',kind:'bank',expectedRevision:0};const res=await Promise.all([post('account.add',body,'same-operation-id'),post('account.add',body,'same-operation-id')]);assert.deepEqual(res.map(r=>r.status),[200,200]);assert.equal((await get()).data.accounts.filter(a=>a.id==='new-account').length,1);assert.equal((await post('account.add',{...body,name:'changed'},'same-operation-id')).status,409);state=await get();const racing=await Promise.all([post('account.add',{id:'race-a',name:'Race A',kind:'bank',expectedRevision:state.revision}),post('account.add',{id:'race-b',name:'Race B',kind:'bank',expectedRevision:state.revision})]);assert.deepEqual(racing.map(r=>r.status).sort(),[200,409]);});
  await t.test('setup and ledger changes never leak via owner query parameters or caller-supplied owner IDs',async()=>{for(const id of ['pink','visa'])assert.equal((await post('card.configure',{id,accountId:'bank-0',closingDay:31,paymentDay:27,monthOffset:1})).status,200);assert.equal((await post('start',{confirm:true,startDate:date,accounts:[{id:'bank-0',amount:5000},{id:'cash',amount:100}],cards:[{id:'pink',amount:1000},{id:'visa',amount:0}]})).status,200);assert.equal((await post('transfer',{from:'bank-0',to:'cash',amount:200,date,owner_id:'other'})).status,200);state=await get();assert.equal(state.summary.accounts.find(a=>a.id==='cash').balance,300);const outsider=await call('?owner=owner','other');assert.equal(outsider.data.userId,'other');assert.equal(outsider.data.data.startDate,null);assert.equal(outsider.data.data.journal.length,0);});
  await t.test('purchase intentions use the same owner gate and never change ledger or schedules',async()=>{

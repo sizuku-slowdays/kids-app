@@ -321,3 +321,7 @@ home-worker の本人限定家計APIは `cardFunding=1` の読み取りで使用
 ## 2026-12-18 HOME家計簿 STEP 10
 
 ホームは既存の本人限定GET APIの `accountMonth`、`funding`、`cardFunding` を利用。表示・月切替時には予定を保存しない。既存の登録・確定操作は従来のリクエストとrevision照合を利用。
+
+## 2026-12-22 HOME家計簿 支出入力
+
+既存 `home-worker` の家計簿アセットのみ更新。新規支出・立替は同じ本人限定APIの `entry.add` を使用する。DB・Worker設定・スケジュールの変更なし。

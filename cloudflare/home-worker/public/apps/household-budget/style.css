@@ -546,3 +546,37 @@ nav button:nth-child(9)::before{content:'▥'}nav button:nth-child(10)::before{c
  main:has(.home-board) #nav > .budget-nav-secondary { display: none; }
  main:has(.home-board) #nav .budget-nav-mobile-entry { display: flex; }
 }
+
+/* New expense entry only. */
+dialog:has(.expense-entry){width:min(600px,calc(100% - 20px))}
+.expense-entry{padding-top:8px}
+.expense-entry legend{font-weight:700;font-size:.875rem;padding:0;margin-bottom:4px}
+.expense-entry label{margin:0;font-weight:700}
+.expense-entry :is(input:not([type=checkbox]),select,textarea){font-size:1rem;min-height:42px}
+.expense-entry .expense-basics{display:grid;grid-template-columns:minmax(0,1fr) minmax(126px,31%);align-items:end;gap:10px;margin-bottom:12px}
+.expense-entry .expense-amount{min-height:62px;padding-inline:12px;font-size:2rem;font-weight:750;font-variant-numeric:tabular-nums;color:#703551;background:#fbf0f5;border-color:#c78ba8}
+.expense-entry input[type=date]{appearance:none;text-align:left}
+.expense-entry input[type=date]::-webkit-date-and-time-value{text-align:left}
+.expense-entry fieldset{border:0;min-inline-size:0;margin:0 0 10px;padding:0}
+.expense-entry :is(details,summary){margin:0}
+.expense-payment-main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.expense-payment-main .expense-choice{min-height:52px;font-size:1rem;text-align:left}
+.expense-payment-other,.expense-choices{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.expense-payment-other details{min-width:0;max-width:100%}
+.expense-payment-other details[open]{flex-basis:100%}
+.expense-payment-other summary{padding-inline:6px;overflow-wrap:anywhere}
+.expense-entry .expense-choice{min-height:44px;padding:5px 10px;font-weight:650;white-space:normal;overflow-wrap:anywhere}
+.expense-entry .expense-choice[aria-pressed=true]{border-color:#8d3d63;box-shadow:inset 0 0 0 1px #8d3d63;background:#f8edf3;color:#783052}
+.expense-entry .expense-selection-mark{display:none;padding-inline-start:6px}
+.expense-entry .expense-choice[aria-pressed=true] .expense-selection-mark{display:inline}
+.expense-entry .expense-category select{margin-top:5px}
+.expense-entry .expense-advance,.expense-entry>details{border-top:1px solid var(--line)}
+.expense-entry .expense-advance>label:first-child{display:flex;align-items:center;gap:5px;min-height:44px;width:fit-content;cursor:pointer}
+.expense-entry .expense-advance>label:not(:first-child){margin-bottom:7px}
+.expense-entry input[type=checkbox]{accent-color:#8d3d63}
+.expense-entry .expense-extra-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.expense-entry .expense-full{grid-column:1/-1}
+.expense-entry .expense-status{margin:4px 0;color:#276251;font-size:.875rem}
+dialog .expense-entry .form-actions{margin-top:3px;padding-bottom:max(5px,env(safe-area-inset-bottom))}
+.expense-entry .form-actions .primary{flex:1;background:#8d3d63;border-color:#8d3d63;color:#fff;min-height:46px}
+@media(max-width:370px){.expense-entry .expense-extra-grid{grid-template-columns:minmax(0,1fr)}}

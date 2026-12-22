@@ -939,7 +939,217 @@ function categoryFields(host,initial={},type='expense'){
  const person=personField(host,initial.person??'');
  return ()=>({...picker.read(),person:person.value,nature:initial.nature||'必要',originalClassification:initial.originalClassification});
 }
-function entryForm(existing,type=existing?.type||'expense',original=null){modal(existing?'取引を編集':original?'元の支出に紐づけて返金を記録':type==='expense'?'支出を入力':'入出金を記録');
+const expensePaymentGroups=[['pink','cash'],['visa']];
+const expenseQuickCategories=[['食費'],['日用品'],['外食'],['医療','医療・健康','医療費']];
+
+function expenseChoice(label,action){
+ const control=button(label,action,'expense-choice');
+ const mark=el('span','✓','expense-selection-mark');
+ mark.setAttribute('aria-hidden','true');
+ control.append(mark);
+ return control;
+}
+
+function newExpenseForm(type='expense',saved='',lastPayment=''){
+ modal('支出を入力');
+ const form=el('form',undefined,'expense-entry');
+ const basics=el('div',undefined,'expense-basics');
+ const total=field(basics,'金額','text','',true);
+ total.className='expense-amount';
+ total.inputMode='numeric';
+ total.maxLength=18;
+ total.placeholder='¥ 0';
+ total.setAttribute('aria-label','金額');
+ const date=field(basics,'日付','date',today,true);
+ date.max=today;
+ form.append(basics);
+
+ const allowed=[...data.cards.map(card=>[card.id,payName(card.id)]),...accountOptions()];
+ let payment=lastPayment||data.preferences.payments?.[type]||data.preferences.payment||'pink';
+ if(!allowed.some(([id])=>id===payment))payment=allowed[0]?.[0];
+ const paymentBox=el('fieldset',undefined,'expense-payment');
+ paymentBox.append(el('legend','支払元'));
+ const primary=el('div',undefined,'expense-payment-main');
+ const secondary=el('div',undefined,'expense-payment-other');
+ const other=el('details'),otherLabel=el('summary','その他の支払元');
+ const otherButtons=el('div',undefined,'expense-choices');
+ other.append(otherLabel,otherButtons);
+ const payButtons=new Map();
+ const preferred=expensePaymentGroups.flat();
+ const updatePayment=()=>{
+  for(const [id,control] of payButtons)control.setAttribute('aria-pressed',String(id===payment));
+  otherLabel.textContent=payment&&!preferred.includes(payment)?'その他：'+payName(payment):'その他の支払元';
+ };
+ for(const [host,ids] of [[primary,expensePaymentGroups[0]],[secondary,expensePaymentGroups[1]],
+  [otherButtons,allowed.map(([id])=>id).filter(id=>!preferred.includes(id))]]){
+  for(const id of ids){
+   const option=allowed.find(([key])=>key===id);
+   if(!option)continue;
+   const control=expenseChoice(option[1],()=>{
+    payment=id;
+    updatePayment();
+    if(host===otherButtons){other.open=false;otherLabel.focus({preventScroll:true});}
+   });
+   payButtons.set(id,control);
+   host.append(control);
+  }
+ }
+ if(otherButtons.childElementCount)secondary.append(other);
+ updatePayment();
+ paymentBox.append(primary,secondary);
+ form.append(paymentBox);
+
+ const names=Object.keys(data.categories.tree).filter(name=>!data.categories.hidden.includes(name));
+ const options=[['','未選択'],...names];
+ const classifications=el('fieldset',undefined,'expense-category');
+ const categoryLegend=el('legend','カテゴリ ');
+ categoryLegend.append(el('small','任意'));
+ const quick=el('div',undefined,'expense-choices');
+ classifications.append(categoryLegend,quick);
+ const category=select(classifications,'',options);
+ category.setAttribute('aria-label','すべてのカテゴリ');
+ form.append(classifications);
+
+ const advanceBox=el('div',undefined,'expense-advance');
+ const asAdvance=field(advanceBox,'','checkbox');
+ asAdvance.parentElement.append('立替払い');
+ asAdvance.checked=type==='advance';
+ const parties=new Map();
+ for(const entry of [...data.entries].reverse()){
+  if(entry.type!=='advance'||entry.void||!entry.counterparty)continue;
+  parties.set(entry.counterparty,(parties.get(entry.counterparty)||0)+1);
+ }
+ const partyOptions=[...parties.keys()].sort((a,b)=>parties.get(b)-parties.get(a));
+ const newPartyValue='new';
+ const party=select(advanceBox,'立替相手',[['','立替相手を選ぶ'],...partyOptions.map(name=>['name:'+name,name]),[newPartyValue,'＋ 新しい相手']]);
+ const newParty=field(advanceBox,'新しい相手','text');
+ newParty.maxLength=100;
+ const updateAdvance=()=>{
+  const add=asAdvance.checked&&party.value===newPartyValue;
+  party.parentElement.hidden=party.disabled=!asAdvance.checked;
+  party.required=asAdvance.checked;
+  newParty.parentElement.hidden=newParty.disabled=!add;
+  newParty.required=add;
+  if(asAdvance.checked&&!add)newParty.value='';
+ };
+ asAdvance.onchange=updateAdvance;
+ party.onchange=()=>{updateAdvance();if(!newParty.disabled)newParty.focus();};
+ updateAdvance();
+ form.append(advanceBox);
+
+ const extra=details(form,'詳細入力'),grid=el('div',undefined,'expense-extra-grid');
+ extra.append(grid);
+ const merchant=field(grid,'利用先（任意）','text'),purchase=field(grid,'購入内容（任意）','text');
+ merchant.maxLength=purchase.maxLength=500;
+ const middle=select(grid,'中カテゴリ（任意）',[]);
+ const person=personField(grid);
+ const memo=field(grid,'メモ（任意）','textarea');
+ memo.maxLength=2000;
+ memo.parentElement.className='expense-full';
+ const spending=select(grid,'支出区分',[['','未設定'],...spendingKinds]);
+ const savings=select(grid,'積立の種類',[['','指定なし'],'カード投資積立']);
+ const settle=field(grid,'従来の集計に使う反映月','month',today.slice(0,7));
+ const split=field(extra,'金額を内訳に分ける','checkbox');
+ const splitHost=el('div'),splitRows=[];
+ const splitTotal=el('output');
+ const amountValue=(input)=>{
+  const value=input.value.normalize('NFKC').trim();
+  if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(value))return 0;
+  const parsed=Number(value.replaceAll(',',''));
+  return Number.isSafeInteger(parsed)?parsed:0;
+ };
+ const updateTotal=()=>{splitTotal.textContent='内訳合計 '+yen(splitRows.reduce((sum,row)=>sum+amountValue(row.input),0));};
+ const addSplit=(value='',initial={})=>{
+  const row=el('div',undefined,'split-row');
+  const input=field(row,'この内訳の金額（円）','text',value);
+  input.inputMode='numeric';
+  const picker=categoryPicker(row,initial,true);
+  for(const option of [...picker.major.options])if(option.value&&!names.includes(option.value))option.remove();
+  const who=personField(row,initial.person);
+  const item={input,read:()=>({...picker.read(),person:who.value})};
+  row.append(button('この内訳を削除',()=>{
+   row.remove();splitRows.splice(splitRows.indexOf(item),1);updateTotal();
+  },'text danger'));
+  splitRows.push(item);
+  splitHost.insertBefore(row,splitTotal);
+  input.oninput=updateTotal;
+  updateTotal();
+  return input;
+ };
+ splitHost.append(splitTotal,button('内訳を追加',()=>addSplit().focus()));
+ extra.append(splitHost);
+ const toggleSplit=()=>{
+  splitHost.hidden=!split.checked;
+  if(split.checked&&!splitRows.length){
+   addSplit(total.value,{category:category.value,middle:middle.value,person:person.value});
+   addSplit();
+  }
+ };
+ split.onchange=toggleSplit;
+ toggleSplit();
+
+ const quickChoices=expenseQuickCategories.flatMap(([label,...aliases])=>{
+  const key=[label,...aliases].find(name=>names.includes(name));
+  if(key)return [{label,key,middle:''}];
+  if(label==='外食'&&names.includes('食費')&&Object.hasOwn(data.categories.tree['食費'],'外食')){
+   return [{label,key:'食費',middle:'外食'}];
+  }
+  return [];
+ });
+ function syncQuick(){
+  const match=quickChoices.find(item=>item.key===category.value&&item.middle===middle.value);
+  for(const {control,...item} of quickChoices)control.setAttribute('aria-pressed',String(item.key===match?.key&&item.middle===match?.middle));
+ }
+ function setCategory(key,sub=''){
+  category.value=key;
+  const subs=Object.keys(data.categories.tree[key]||{});
+  middle.replaceChildren(new Option('指定しない',''),...subs.map(name=>new Option(name,name)));
+  middle.value=sub;
+  middle.parentElement.hidden=!subs.length;
+  syncQuick();
+ }
+ for(const item of quickChoices){
+  const control=expenseChoice(item.label,()=>{
+   const current=category.value===item.key&&middle.value===item.middle;
+   setCategory(current?'':item.key,current?'':item.middle);
+  });
+  item.control=control;
+  quick.append(control);
+ }
+ category.onchange=()=>setCategory(category.value);
+ middle.onchange=syncQuick;
+ setCategory('');
+
+ if(saved){
+  const status=el('p',saved+'を保存しました','expense-status');
+  status.setAttribute('role','status');
+  form.append(status);
+ }
+ let savedAmount=0;
+ saveForm(form,'保存する','entry.add',()=>{
+  const value=amountValue(total);
+  if(!value){total.focus();throw Error('金額を1円以上の整数で入力してください');}
+  if(!payment)throw Error('支払元を選んでください');
+  const counterparty=!asAdvance.checked?'':party.value===newPartyValue?newParty.value.trim():party.value.slice(5);
+  if(asAdvance.checked&&!counterparty){(party.value===newPartyValue?newParty:party).focus();throw Error('立替相手を選んでください');}
+  const read=()=>({amount:value,category:category.value,middle:middle.value,person:person.value});
+  const parts=split.checked?splitRows.map(row=>({amount:amountValue(row.input),...row.read()})):[read()];
+  if(parts.some(part=>part.amount<1))throw Error('内訳の金額を1円以上で入力してください');
+  if(parts.reduce((sum,part)=>sum+part.amount,0)!==value)throw Error('内訳の合計と取引総額を一致させてください');
+  return {id:crypto.randomUUID(),date:date.value,type:asAdvance.checked?'advance':'expense',amount:value,payment,
+   bankEntry:data.accounts.some(account=>account.id===payment&&account.kind==='bank'),splits:parts,
+   memo:memo.value||merchant.value,purchase:purchase.value,merchant:merchant.value,spendingKind:spending.value,
+   savingsKind:savings.value,counterparty,settleMonth:settle.value};
+ },values=>{savedAmount=values.amount;},()=>{
+  if(dialog.open&&form.isConnected&&data)newExpenseForm('expense',yen(savedAmount),payment);
+ });
+ dialog.append(form);
+ total.focus({preventScroll:true});
+}
+
+function entryForm(existing,type=existing?.type||'expense',original=null){
+ if(!existing&&!original&&['expense','advance'].includes(type))return newExpenseForm(type);
+ modal(existing?'取引を編集':original?'元の支出に紐づけて返金を記録':type==='expense'?'支出を入力':'入出金を記録');
  const initial=existing||original;const f=el('form'),basics=el('div',undefined,'form-grid'),date=field(basics,'日付','date',existing?.date||today,true),total=field(basics,'金額（円）','number',initial?.amount||'',true);f.append(basics);total.className='amount-input';total.min=1;
  const merchant=field(basics,'利用先（任意）','text',initial?.merchant||(!original?initial?.memo:'')||'');merchant.readOnly=!!existing?.merchant&&!!(existing.csvImported||Object.values(data.csvImports||{}).includes(existing.id));
  const purchase=field(basics,'購入内容（任意）','text',initial?.purchase||'');purchase.maxLength=500;

@@ -15,7 +15,9 @@ const yen=n=>n===null||n===undefined?'未設定':n.toLocaleString('ja-JP')+'円'
 let calendarStatus={enabled:false,pending:0};
 let spendingDate='';
 let data,summary,revision=0,userId='',today='',tab=pageFromURL(),accountId='',month='',basis='date',busy=false,inMemoryPending=null;
-const api='/api/household-budget';
+const monthlyScreen=root?.hasAttribute('data-monthly-table');
+const api=monthlyScreen?new URL('../../api/household-budget',location.href).pathname:'/api/household-budget';
+let refreshMonthly;
 let accountViewMonth='',fundingMonth='',loadSequence=0,cardUseMonth=0;
 let showScheduleHistory=false;
 let homeOffset=0,homeScroll=0;
@@ -99,17 +101,18 @@ function saveForm(form,label,type,collect,onSaved,afterLoad){
   try{
    if(!body){
     const values=await collect();
-    body={eventId:crypto.randomUUID(),command:{type,data:{...values,expectedRevision:revision}}};
+    body={eventId:crypto.randomUUID(),command:{type:typeof type==='function'?type():type,data:{...values,expectedRevision:revision}}};
    }
    await send(type,body.command.data,body.eventId,body);
    onSaved?.(body.command.data);
+   const commandType=body.command.type;
    body=null;
    draftStart=draftValues();
    if(pageDrafts.has(form))pageDrafts.set(form,draftValues(form));
    await load();
-   if(afterLoad)afterLoad();
+   if(afterLoad&&!monthlyScreen)afterLoad();
    else if(dialog.open){dialog.close();restoreListPosition();}
-   note('保存しました'+(type.startsWith('entry.')?' ／ 今日使った金額 '+yen(summary.daily?.spent):''));
+   note('保存しました'+(commandType.startsWith('entry.')?' ／ 今日使った金額 '+yen(summary.daily?.spent):''));
   }catch(err){
    if(err.status&&err.status<500)body=null;
    error(err);
@@ -173,22 +176,23 @@ function dateCell(value){
  date.dateTime=value;return date;
 }
 function details(host,title){const d=el('details');d.append(el('summary',title));host.append(d);return d;}
-async function load(){
+async function load({forMonthlyAction=false}={}){
  const sequence=++loadSequence;
  const query=new URLSearchParams({basis});
  if(month)query.set('month',month);
  if(tab==='accounts')query.set('accountMonth',accountViewMonth||today.slice(0,7)||'current');
- if(tab==='home'||tab==='funding'){
+ if(!monthlyScreen&&(tab==='home'||tab==='funding')){
   const homeMonth=homeOffset&&today?nextMonth(today.slice(0,7)):'current';
   query.set('accountMonth',tab==='home'?homeMonth:fundingMonth||'current');
   query.set('funding','1');
  }
- if(['home','cards','purchases'].includes(tab))query.set('cardFunding','1');
+ if(!monthlyScreen&&['home','cards','purchases'].includes(tab))query.set('cardFunding','1');
  if(tab==='annual')query.set('annualYear',annualYear||new URL(location.href).searchParams.get('year')||'current');
  const value=await request('?'+query);
  if(sequence!==loadSequence)return;
  if(userId&&userId!==value.userId){
   closePrivate();
+  if(monthlyScreen){location.reload();return;}
   inMemoryPending=null;
   spendingDate='';
   accountViewMonth='';
@@ -202,6 +206,10 @@ async function load(){
  revision=value.revision;
  today=value.today;
  month=month||today.slice(0,7);
+ if(monthlyScreen){
+  if(!forMonthlyAction)await refreshMonthly?.();
+  return;
+ }
  if(tab!=='annual'&&tab!=='home'&&!pending()){
   for(const targetMonth of summary.generation||[]){
    try{await send('plans.generate',{month:targetMonth});return load();}
@@ -950,7 +958,7 @@ function expenseChoice(label,action){
  return control;
 }
 
-function newExpenseForm(type='expense',saved='',lastPayment=''){
+function newExpenseForm(type='expense',saved='',lastPayment='',targetMonth=''){
  modal('支出を入力');
  const form=el('form',undefined,'expense-entry');
  const basics=el('div',undefined,'expense-basics');
@@ -960,8 +968,9 @@ function newExpenseForm(type='expense',saved='',lastPayment=''){
  total.maxLength=18;
  total.placeholder='¥ 0';
  total.setAttribute('aria-label','金額');
- const date=field(basics,'日付','date',today,true);
+ const date=field(basics,'日付','date',monthlyDefaultDate(targetMonth),true);
  date.max=today;
+ if(targetMonth)monthlyDateLimits(date,targetMonth,true);
  form.append(basics);
 
  const allowed=[...data.cards.map(card=>[card.id,payName(card.id)]),...accountOptions()];
@@ -1048,7 +1057,7 @@ function newExpenseForm(type='expense',saved='',lastPayment=''){
  memo.parentElement.className='expense-full';
  const spending=select(grid,'支出区分',[['','未設定'],...spendingKinds]);
  const savings=select(grid,'積立の種類',[['','指定なし'],'カード投資積立']);
- const settle=field(grid,'従来の集計に使う反映月','month',today.slice(0,7));
+ const settle=field(grid,'従来の集計に使う反映月','month',targetMonth||today.slice(0,7));
  const split=field(extra,'金額を内訳に分ける','checkbox');
  const splitHost=el('div'),splitRows=[];
  const splitTotal=el('output');
@@ -1147,10 +1156,10 @@ function newExpenseForm(type='expense',saved='',lastPayment=''){
  total.focus({preventScroll:true});
 }
 
-function entryForm(existing,type=existing?.type||'expense',original=null){
+function entryForm(existing,type=existing?.type||'expense',original=null,targetMonth=''){
  if(!existing&&!original&&['expense','advance'].includes(type))return newExpenseForm(type);
  modal(existing?'取引を編集':original?'元の支出に紐づけて返金を記録':type==='expense'?'支出を入力':'入出金を記録');
- const initial=existing||original;const f=el('form'),basics=el('div',undefined,'form-grid'),date=field(basics,'日付','date',existing?.date||today,true),total=field(basics,'金額（円）','number',initial?.amount||'',true);f.append(basics);total.className='amount-input';total.min=1;
+ const initial=existing||original;const f=el('form'),basics=el('div',undefined,'form-grid'),date=field(basics,'日付','date',existing?.date||today,true),total=field(basics,'金額（円）','number',initial?.amount||'',true);f.append(basics);total.className='amount-input';total.min=1;if(targetMonth)monthlyDateLimits(date,targetMonth,true);
  const merchant=field(basics,'利用先（任意）','text',initial?.merchant||(!original?initial?.memo:'')||'');merchant.readOnly=!!existing?.merchant&&!!(existing.csvImported||Object.values(data.csvImports||{}).includes(existing.id));
  const purchase=field(basics,'購入内容（任意）','text',initial?.purchase||'');purchase.maxLength=500;
  const memo=field(basics,'メモ（任意）','text',existing?.memo||'');
@@ -2018,6 +2027,15 @@ function planRow(host,p,table){
  controls.append(button('確認・操作',()=>fixedPlanDetail(p)));
  return controls;
 }
+function scheduledPaymentForm(p,targetMonth='',generatedMonth){
+ modal(p.name+'の予定を変更');
+ const form=el('form'),value=field(form,'今回の金額','number',p.amount,true),date=field(form,'今回の予定日','date',p.dueDate,true);
+ value.min=1;
+ if(targetMonth)monthlyDateLimits(date,targetMonth);
+ saveForm(form,'予定を保存','plan.edit',()=>({id:p.id,version:p.version,amount:amount(value),
+  dueDate:date.value,monthEdit:true,generatedMonth}));
+ dialog.append(form);
+}
 function fixedPlanDetail(p){
  modal(p.name);
  metric(dialog,'予定額',p.amount);
@@ -2030,12 +2048,7 @@ function fixedPlanDetail(p){
   return;
  }
  if(p.status!=='planned'){appendResume(p,'fixed');return;}
- dialog.append(recordActions(button('今月の金額・日付を変更',()=>{
-  modal(p.name+'の予定を変更');
-  const form=el('form'),value=field(form,'今回の金額','number',p.amount,true),date=field(form,'今回の予定日','date',p.dueDate,true);
-  saveForm(form,'予定を保存','plan.edit',()=>({id:p.id,version:p.version,amount:amount(value),dueDate:date.value,monthEdit:true}));
-  dialog.append(form);
- }),skipPlanButton(p,'fixed')));
+ dialog.append(recordActions(button('今月の金額・日付を変更',()=>scheduledPaymentForm(p)),skipPlanButton(p,'fixed')));
  const card=data.cards.find(c=>c.id===p.payment);
  const form=el('form'),date=field(form,'実際の日付','date',p.dueDate<=today?p.dueDate:today,true);
  const value=field(form,'実際の金額','number',p.amount,true);
@@ -2081,7 +2094,18 @@ function planMatchControls(form,kind,read,fields){
  draw();
  return ()=>({existingId:choice&&choice.value!=='separate'?choice.value:undefined,allowSeparate:choice?.value==='separate'});
 }
-function moneyForm(account,type){modal(account.name+' の'+(type==='income'?'入金':'出金'));const f=el('form'),date=field(f,'日付','date',today,true),n=field(f,'金額','number','',true),category=field(f,'大カテゴリ','text',type==='income'?'給与':'その他'),memo=field(f,'メモ','text','');saveForm(f,'記録する','entry.add',()=>({id:crypto.randomUUID(),type,date:date.value,amount:amount(n),payment:account.id,category:category.value,memo:memo.value,bankEntry:true}));dialog.append(f);}
+function moneyForm(account,type,{targetMonth='',incomeName=''}={}){
+ modal(targetMonth?'収入を登録':account.name+' の'+(type==='income'?'入金':'出金'));
+ const f=el('form'),date=field(f,'日付','date',monthlyDefaultDate(targetMonth),true),n=field(f,'金額','number','',true);
+ const category=field(f,targetMonth?'収入の種類':'大カテゴリ','text',incomeName||(type==='income'?'給与':'その他'));
+ const destination=targetMonth?select(f,'入金先',accountOptions(),account?.id||'bank-0'):null;
+ if(destination){destination.required=true;monthlyDateLimits(date,targetMonth,true);}
+ const memo=field(f,'メモ','text','');
+ saveForm(f,'記録する','entry.add',()=>({id:crypto.randomUUID(),type,date:date.value,amount:amount(n),
+  payment:destination?.value||account?.id,category:category.value,memo:memo.value,bankEntry:true,
+  ...(targetMonth&&category.value.trim()==='給与'&&{settleMonth:nextMonth(date.value.slice(0,7))})}));
+ dialog.append(f);
+}
 function transferReview(form,read,{confirming=false}={}){
  const message=el('p',undefined,'notice');
  message.hidden=true;
@@ -2121,22 +2145,24 @@ function transferForm(account){
  saveForm(form,'移動を記録','transfer',()=>({...read(),amount:amount(value),reason:memo.value,checkDuplicate:true,allowDuplicate:review.allow()}));
  dialog.append(form);
 }
-function adjustForm(account){
+function adjustForm(account,{monthly=false}={}){
  modal(account.name+'の残高を更新');
  const form=el('form');
  const explanation=el('p','今日の記録残高 '+yen(account.balance),'muted');
  const actual=field(form,'実際の残高（円）','number','',true);
+ if(monthly){const date=field(form,'確認日','date',today,true);date.readOnly=true;}
  if(account.kind==='cash')actual.min=0;
  const difference=el('p',undefined,'count-difference');
  difference.setAttribute('role','status');
  form.append(explanation,difference);
- const kind=select(form,'差額の扱い',[
+ const optionsHost=monthly?details(form,'差額の扱い・理由'):form;
+ const kind=select(optionsHost,'差額の扱い',[
   ['adjustment','原因不明・残高調整'],['entry','未記録の入出金'],['transfer','口座・現金間の移動'],
  ],'adjustment');
- const category=field(form,'大カテゴリ','text','その他');
- const other=select(form,'相手の口座・保管場所',[['','選択してください'],
+ const category=field(optionsHost,'大カテゴリ','text','その他');
+ const other=select(optionsHost,'相手の口座・保管場所',[['','選択してください'],
   ...accountOptions({initialized:true}).filter(([id])=>id!==account.id)]);
- const reason=field(form,'内容・理由','text','',true);
+ const reason=field(optionsHost,'内容・理由','text',monthly?'実残高を確認':'',true);
  reason.maxLength=500;
  const delta=()=>actual.value===''?0:Number(actual.value)-account.balance;
  const review=transferReview(form,()=>({
@@ -3092,23 +3118,33 @@ function settingsPage(){calendarSettings();const s=section('利用開始・保�
  categories.append(cf);
  classificationSettingsPage();
  const audit=section('変更履歴');audit.append(button('最近の操作を確認',async()=>{const rows=await request('/audit');modal('変更履歴');for(const op of rows)row(dialog,op.created_at,({'card.provisional':'カード利用の仮登録','entry.add':'取引の登録','entry.edit':'取引の編集','entry.void':'取引の取消','transfer':'口座振替','transfer.undo':'振替の取消','start':'開始残高の設定','account.adjust':'残高調整','plans.confirm':'固定費の引落確認','payments.confirm':'引落の一括確認','bill.confirm':'カード引落確認','bill.estimate':'カード利用額の登録','bill.reconcile':'カード利用額と明細の照合','cashflow.funds':'生活費・確保額の設定','bill.undo':'カード引落取消','plan.undo':'固定費引落取消','rule.save':'固定費の設定','plans.generate':'毎月の予定作成','plan.add':'単発の引落予定を登録','import':'旧データの取り込み','csv.import':'カードCSVの取り込み','classification.migrate':'カテゴリ体系の移行','classification.entries':'明細の一括分類','classification.people':'対象者の変更','classification.merchant':'自動分類ルールの変更','advance.settle':'立替精算','advance.settlement.undo':'立替精算の取消','savings.allocate':'目的別積立','csv.billing.assign':'カード利用の請求月確認','fixed.import':'旧固定費の引き継ぎ'}[op.command_type]||'設定の更新'),'版 '+op.before_revision+' → '+op.after_revision);}));}
-$('quick-add').onclick=()=>{if(data)entryForm();};
+if(!monthlyScreen)$('quick-add').onclick=()=>{if(data)entryForm();};
 let checking=false;async function checkSession(){if(checking||!userId)return;checking=true;try{const fresh=await request();if(fresh.userId!==userId){closePrivate();userId='';inMemoryPending=null;await load();}}catch(e){error(e);}finally{checking=false;}}
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkSession();});globalThis.addEventListener('pageshow',()=>checkSession());
+if(!monthlyScreen){
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkSession();});
+ globalThis.addEventListener('pageshow',()=>checkSession());
+}
 
 
-function withdrawalPlanForm(targetMonth){
+function withdrawalPlanForm(targetMonth,preferredPayment='',compact=false){
  modal('単発の引落予定を追加');
  const f=el('form'),banks=data.accounts.filter(a=>!a.hidden);
  if(!banks.length){dialog.append(el('p','口座画面で引落口座を追加してください。'));return;}
- f.append(el('p','指定した日だけの予定です。実際の引落を確定すると残高に反映します。','muted'));
- const name=field(f,'予定名','text','',true);name.maxLength=100;
- const due=field(f,'引落日','date',today.slice(0,7)===targetMonth?today:targetMonth+'-01',true);
+ if(!compact)f.append(el('p','指定した日だけの予定です。実際の引落を確定すると残高に反映します。','muted'));
+ const name=field(f,compact?'項目名':'予定名','text','',true);name.maxLength=100;
+ const due=field(f,compact?'支払予定日':'引落日','date',today.slice(0,7)===targetMonth?today:targetMonth+'-01',true);
  const n=field(f,'予定金額（円）','number','',true);n.min=1;
- const bank=select(f,'支払元（銀行・現金）',[['','口座を選択'],...banks.map(a=>[a.id,a.name])]);bank.required=true;
- const category=categoryPicker(f,{category:'その他'});
- const person=personField(f);
- saveForm(f,'引落予定を保存','plan.add',()=>({id:crypto.randomUUID(),name:name.value,dueDate:due.value,amount:amount(n),payment:bank.value,cash:true,...category.read(),person:person.value}));
+ const bank=select(f,'支払元（銀行・現金）',[['','口座を選択'],...banks.map(a=>[a.id,a.name])],preferredPayment);bank.required=true;
+ if(compact)monthlyDateLimits(due,targetMonth);
+ const extra=compact?details(f,'詳細設定'):f;
+ const recurring=compact?field(extra,'毎月繰り返す','checkbox'):null;
+ const category=categoryPicker(extra,{category:'その他'});
+ const person=personField(extra);
+ saveForm(f,'引落予定を保存',()=>recurring?.checked?'rule.save':'plan.add',()=>{
+  const values={id:crypto.randomUUID(),name:name.value,amount:amount(n),payment:bank.value,...category.read(),person:person.value};
+  return recurring?.checked?{...values,day:Number(due.value.slice(-2)),enabled:true,
+   schedule:{start:targetMonth,frequency:'monthly'}}:{...values,dueDate:due.value,cash:true};
+ });
  dialog.append(f);
 }
 function recurrenceFields(form,rule){
@@ -3226,18 +3262,20 @@ function cashPlansPage(){
  const link=el('a','家族カレンダーで見る');link.href='/wagaya/apps/calendar/';schedule.append(link);
  calendarSettings();
 }
-function cashPlanForm(p,kind=p?.kind||'income',account){
+function cashPlanForm(p,kind=p?.kind||'income',account,{targetMonth='',incomeName=''}={}){
  modal(kind==='income'?'入金予定':'資金移動の予定');
- const form=el('form'),name=field(form,'予定名','text',p?.name||'',true);
+ const form=el('form'),name=field(form,'予定名','text',p?.name||incomeName,true);
  const defaultDate=tab==='plans'&&month!==today.slice(0,7)?month+'-01':today;
- const date=field(form,'予定日','date',p?.date||defaultDate,true),value=field(form,'予定金額（円）','number',p?.amount||'',true);
+ const date=field(form,'予定日','date',p?.date||(targetMonth?monthlyDefaultDate(targetMonth):defaultDate),true),value=field(form,'予定金額（円）','number',p?.amount||'',true);
  const from=kind==='transfer'?select(form,'出金元',accountOptions({include:[p?.from,account]}),p?.from||account):null;
  const to=select(form,'入金先',accountOptions({include:[p?.to,account]}),p?.to||account||'bank-0');
- const category=kind==='income'?field(form,'大カテゴリ','text',p?.category||'その他'):null;
+ const category=kind==='income'?field(form,'大カテゴリ','text',p?.category||incomeName||'その他'):null;
  const memo=field(form,'メモ（任意）','text',p?.memo||'');
  if(from)from.required=true;to.required=true;value.min=1;
+ if(targetMonth)monthlyDateLimits(date,targetMonth);
  saveForm(form,'予定を保存','cashPlan.save',()=>({id:p?.id||crypto.randomUUID(),version:p?.version,kind,name:name.value,
-  date:date.value,amount:amount(value),from:from?.value,to:to.value,category:category?.value,memo:memo.value}));
+  date:date.value,amount:amount(value),from:from?.value,to:to.value,category:category?.value,memo:memo.value,
+  ...(targetMonth&&category?.value.trim()==='給与'&&{budgetKey:'salary'})}));
  dialog.append(form);
 }
 function cashPlanDetail(p){
@@ -3269,7 +3307,57 @@ function calendarSettings(){const s=section('家計予定の通知');if(!calenda
 let budgetLinkOpened=false;
 async function openBudgetLink(){if(budgetLinkOpened||pending())return;const source=new URL(location.href).searchParams.get('source');if(!source)return;budgetLinkOpened=true;if(!/^bg[a-f0-9]{32}$/.test(source))throw Error('予定のリンクを確認してください');const item=await request('/calendar-item?'+new URLSearchParams({source}));if(item.kind==='saving'){const goal=summary.savingsGoals?.goals.find(goal=>goal.id===item.id);if(!goal)throw Error('積立予定が更新されています');tab='savings';render();modal('積立予定を確認');savingsCard(dialog,goal);}else if(item.kind==='cash'){const p=(data.cashPlans||[]).find(p=>p.id===item.id);if(p)cashPlanDetail(p);}else if(item.kind==='bill'){const b=data.bills.find(b=>b.id===item.id);if(!b)throw Error('予定が更新されています');billForm(b);}else{const p=data.plans.find(p=>p.id===item.id);if(!p)throw Error('予定が更新されています');modal(p.name);if(p.status==='planned')planRow(dialog,p);else dialog.append(el('p','この引落は確定済みです。'),commandButton('引落の確定を取り消す','plan.undo',{id:p.id,reason:'家計予定から引落取消'},'danger'));}}
 
-load().catch(error);
+function monthlyDefaultDate(targetMonth){return !targetMonth||targetMonth===today.slice(0,7)?today:targetMonth+'-01';}
+function monthlyDateLimits(input,targetMonth,actual=false){
+ const [year,number]=targetMonth.split('-').map(Number);
+ const end=new Date(Date.UTC(year,number,0)).toISOString().slice(0,10);
+ input.min=targetMonth+'-01';
+ input.max=actual&&today<end?today:end;
+}
+
+export async function openMonthlyForm(action,{targetMonth,refresh}){
+ if(busy||savingForm||dialog.open)return;
+ refreshMonthly=refresh;
+ await load({forMonthlyAction:true});
+ if(pending())throw Error('家計簿のホームで前回の保存結果を確認してください。');
+ const account=data.accounts.find(item=>item.id===action.accountId);
+ const incomeName=action.incomeName==='その他の収入'?'その他':action.incomeName;
+ if(action.type==='expense-add')return newExpenseForm('expense','',account?.id,targetMonth);
+ if(action.type==='withdrawal-add')return withdrawalPlanForm(targetMonth,account?.id,true);
+ if(action.type==='income-add')return moneyForm(account,'income',{targetMonth,incomeName});
+ if(action.type==='income-plan-add')return cashPlanForm(null,'income',account?.id,{targetMonth,incomeName});
+ if(action.type==='balance'){
+  const recorded=summary.accounts.find(item=>item.id===action.id);
+  if(!recorded)throw Error('口座を確認できません。');
+  if(recorded.opening===null)return openAccountForm(recorded);
+  return adjustForm(recorded,{monthly:true});
+ }
+ if(action.type==='bill'){
+  const bill=data.bills.find(item=>item.id===action.id),card=data.cards.find(item=>item.id===action.cardId||item.id===bill?.cardId);
+  if(!card)throw Error('カードを確認できません。');
+  if(bill&&(bill.status!=='planned'||bill.actual!==null))return billForm(bill);
+  return cardEstimateForm(card,bill||{month:action.month});
+ }
+ if(action.type==='plan'){
+  const plan=data.plans.find(item=>item.id===action.id);
+  if(plan?.status==='planned')return scheduledPaymentForm(plan,targetMonth);
+  if(plan)return fixedPlanDetail(plan);
+  if(action.virtual)return scheduledPaymentForm({id:action.id,name:action.name,version:1,dueDate:action.date,
+   amount:action.amount},targetMonth,action.id.slice(-7));
+ }
+ if(action.type==='cashPlan'){
+  const plan=(data.cashPlans||[]).find(item=>item.id===action.id);
+  if(plan?.status==='planned')return cashPlanForm(plan,'income',plan.to,{targetMonth});
+  if(plan)return cashPlanDetail(plan);
+ }
+ if(action.type==='entry'){
+  const entry=data.entries.find(item=>item.id===action.id&&!item.void);
+  if(entry)return entryForm(entry,entry.type,null,targetMonth);
+ }
+ throw Error('対象が更新されました。表を読み直してから操作してください。');
+}
+
+if(!monthlyScreen)load().catch(error);
 
 async function fixedImportForm(){
  modal('旧固定費を確認して引き継ぐ');

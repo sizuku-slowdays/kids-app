@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>月別家計表｜HOME家計簿</title>
-<link rel="stylesheet" href="monthly-table.css?v=20261222">
-<script type="module" src="monthly-table.js?v=20261222"></script>
+<link rel="stylesheet" href="monthly-table.css?v=20261222-entry">
+<script type="module" src="monthly-table.js?v=20261222-entry"></script>
 </head>
 <body>
 <header class="brand"><div><span>HOME <b>家計簿</b></span><a class="home-link" href="./">家計簿へ戻る</a></div></header>
-<main>
+<main id="app" data-monthly-table>
   <div class="heading">
     <h1>月別家計表</h1>
     <div class="tools">
@@ -32,11 +32,11 @@
   </div>
   <div class="board">
     <section class="income-panel" aria-labelledby="income-title">
-      <h2 id="income-title">収入一覧</h2>
+      <div class="table-heading"><h2 id="income-title">収入一覧</h2><button type="button" id="add-income" class="table-action" disabled>＋ 収入</button></div>
       <table id="income"><thead><tr><th scope="col">項目</th><th scope="col">金額</th></tr></thead><tbody></tbody></table>
     </section>
     <section class="expense-panel" aria-labelledby="expense-title">
-      <h2 id="expense-title">支出一覧</h2>
+      <div class="table-heading"><h2 id="expense-title">支出一覧</h2><button type="button" id="add-expense" class="table-action" disabled>＋ 支出</button></div>
       <table id="expenses"><thead><tr><th scope="col">支払元・項目</th><th scope="col">金額</th></tr></thead><tbody></tbody></table>
     </section>
     <section class="balance-panel" aria-labelledby="balance-title">
@@ -46,5 +46,7 @@
   </div>
   <p id="error" role="alert" hidden></p>
 </main>
+<div id="message" role="status"></div>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 </body>
 </html>

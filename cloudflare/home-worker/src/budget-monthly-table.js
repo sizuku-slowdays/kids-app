@@ -65,11 +65,11 @@ export function monthlyTable(state, today, month) {
     .map(plan => [plan.postingId, plan.budgetKey]));
   const actualIncome = breakdown.income.map(({row, value}) => ({
     name: row.name, date: row.date, amount: value, accountId: row.payments[0],
-    incomeKind: linkedIncome.get(row.entryId) || incomeKind({...row, splits: row.parts}),
+    action:row.action, incomeKind: linkedIncome.get(row.entryId) || incomeKind({...row, splits: row.parts}),
   }));
   const actualExpenses = breakdown.expense.map(({row, value}) => {
     const source = row.payments[0];
-    return {name: row.name, date: row.date, amount: value,
+    return {name: row.name, date: row.date, amount: value, action:row.action,
       ...(cards.has(source) ? {cardId: source} : {accountId: source})};
   });
 
@@ -81,7 +81,7 @@ export function monthlyTable(state, today, month) {
     const date = amount === null ? null : state.journal.reduce((last, posting) =>
       posting.scope === 'account' && posting.target === view.id && posting.date <= balanceDate && posting.date > last
         ? posting.date : last, account.openingDate);
-    return {name: account.name, amount, date};
+    return {id:account.id,name: account.name, amount, date};
   });
   const plannedBalances = balances.map(view => ({
     name: accounts.get(view.id).name, amount: month < current ? null : view.monthEnd,
@@ -122,18 +122,19 @@ export function monthlyTable(state, today, month) {
     if (row.kind === 'income') {
       const saved=savedPlans.get('income:'+row.id);
       plannedIncome.push({name:row.name,date:row.date,amount:row.amount,accountId:row.to,
-        incomeKind:saved?.budgetKey||incomeKind(saved||row)});
+        incomeKind:saved?.budgetKey||incomeKind(saved||row),
+        action:saved&&{type:'cashPlan',id:saved.id}});
     } else if(row.kind === 'plan') {
       // Card fixed costs are dependencies of the bill, not a second bank payment.
       if (cards.has(row.from)) continue;
-      plannedExpenses.push({name:row.name,date:row.date,amount:row.amount,accountId:row.from});
+      plannedExpenses.push({name:row.name,date:row.date,amount:row.amount,accountId:row.from,action:{type:'plan',id:row.id,virtual:!savedPlans.has('plan:'+row.id)}});
     } else {
       const bill=savedBills.get(row.id);
       const card=cards.get(bill?.cardId)||[...cards.values()].find(card=>row.id.startsWith('bill:'+card.id+':'));
       const recorded=bill?.appEstimate?.amount??bill?.amountHistory?.at(-1)?.amount;
       // A settled amount without a prior forecast/statement cannot be recovered as a budget amount.
       const amount=recorded??null;
-      plannedExpenses.push({name:'カード引落',date:row.date,amount,accountId:card?.accountId??row.from,cardId:card?.id});
+      plannedExpenses.push({name:'カード引落',date:row.date,amount,accountId:card?.accountId??row.from,cardId:card?.id,action:card&&{type:'bill',id:row.id,cardId:card.id,month:bill?.month||row.id.slice(-7)}});
     }
   }
   const hasHistory = actualIncome.length > 0 || actualExpenses.length > 0;

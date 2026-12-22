@@ -278,7 +278,7 @@ export function applyBudgetCommand(original,command,context){const s=clone(origi
  case 'fixed.import':{try{importFixedRules(s,d,{monthDate,ensureMonth,cleanEntry,now});}catch(e){throw new BudgetError(e.message,409);}break;}
  case 'csv.billing.assign':{try{assignCardBilling(s,d,{monthDate,businessDate,ensureMonth});}catch(e){throw new BudgetError(e.message,409);}break;}
  case 'csv.import':{try{importCardRows(s,d,{cleanEntry,activeEntry,businessDate,monthDate,ensureMonth,ensureCardBill,now});}catch(e){throw new BudgetError(e.message,409);}break;}
- case 'cashPlan.save':{s.cashPlans||=[];const key=id(d.id),old=s.cashPlans.find(p=>p.id===key);fail(!old||old.status==='planned'&&old.version===d.version,'予定が更新されています',409);fail(['income','transfer'].includes(d.kind),'予定の種類を確認してください');const amount=yenAmount(d.amount);fail(amount>0,'金額を入力してください');find(s.accounts,d.to);if(d.kind==='transfer'){find(s.accounts,d.from);fail(d.from!==d.to,'振替元と先を分けてください');}const next={id:key,kind:d.kind,name:text(d.name,100),amount,to:d.to,from:d.kind==='transfer'?d.from:null,date:day(d.date),category:text(d.category||'給与',100),memo:text(d.memo||'',2000),status:'planned',version:(old?.version||0)+1};fail(next.name,'予定名を入力してください');if(old)Object.assign(old,next,old.ruleId?{monthEdited:true}:{});else s.cashPlans.push(next);break;}
+ case 'cashPlan.save':{s.cashPlans||=[];const key=id(d.id),old=s.cashPlans.find(p=>p.id===key);fail(!old||old.status==='planned'&&old.version===d.version,'予定が更新されています',409);fail(['income','transfer'].includes(d.kind),'予定の種類を確認してください');const amount=yenAmount(d.amount);fail(amount>0,'金額を入力してください');find(s.accounts,d.to);if(d.kind==='transfer'){find(s.accounts,d.from);fail(d.from!==d.to,'振替元と先を分けてください');}const next={id:key,kind:d.kind,name:text(d.name,100),amount,to:d.to,from:d.kind==='transfer'?d.from:null,date:day(d.date),category:text(d.category||'給与',100),memo:text(d.memo||'',2000),status:'planned',version:(old?.version||0)+1};fail(next.name,'予定名を入力してください');if(d.kind==='income'&&d.budgetKey==='salary')next.budgetKey='salary';if(old)Object.assign(old,next,old.ruleId?{monthEdited:true}:{});else s.cashPlans.push(next);break;}
  case 'cashPlan.cancel':{const p=find(s.cashPlans||[],d.id);fail(p.status==='planned'&&p.version===d.version,'予定が更新されています',409);p.status='cancelled';p.version++;break;}
  case 'cashPlan.confirm':{
   fail(s.startDate,'先に残高管理を開始してください');
@@ -555,7 +555,20 @@ export function applyBudgetCommand(original,command,context){const s=clone(origi
    category:text(d.category||'その他',100),middle:text(d.middle||'',100),person:text(d.person||'',100),status:'planned',version:1});
   break;
  }
- case 'plan.edit':{const p=find(s.plans,d.id);fail(p.status==='planned','確定済みの金額は取り消してから修正してください',409);fail(p.version===d.version,'予定が更新されています',409);p.amount=yenAmount(d.amount);fail(p.amount>0,'金額を入力してください');if(d.monthEdit===true)p.monthEdited=true;p.manualDue=!!p.manualDue||!!d.dueDate&&d.dueDate!==p.dueDate;p.dueDate=day(d.dueDate||p.dueDate);if(p.oneOff){p.month=p.dueDate.slice(0,7);monthDate(p.month,1);}p.version++;break;}
+ case 'plan.edit':{
+  let p=s.plans.find(plan=>plan.id===d.id);
+  if(d.generatedMonth){
+   const current=now.slice(0,7),bounds=accountMonthBounds(current);
+   fail(!p,'予定が作成済みです。画面を開き直してください',409);
+   fail(d.generatedMonth>=current&&d.generatedMonth<=bounds.max,'変更できる予定月を確認してください');
+   monthDate(d.generatedMonth,1);
+   const projected=forecastSchedules(s,now,d.generatedMonth).plans.find(plan=>plan.id===d.id&&plan.month===d.generatedMonth&&plan.virtual&&plan.ruleId);
+   fail(projected,'対象の固定費予定が更新されています',409);
+   const {virtual,...saved}=projected;
+   s.plans.push(p=saved);
+  }
+  if(!p)p=find(s.plans,d.id);
+fail(p.status==='planned','確定済みの金額は取り消してから修正してください',409);fail(p.version===d.version,'予定が更新されています',409);p.amount=yenAmount(d.amount);fail(p.amount>0,'金額を入力してください');if(d.monthEdit===true)p.monthEdited=true;p.manualDue=!!p.manualDue||!!d.dueDate&&d.dueDate!==p.dueDate;p.dueDate=day(d.dueDate||p.dueDate);if(p.oneOff){p.month=p.dueDate.slice(0,7);monthDate(p.month,1);}p.version++;break;}
  case 'payments.confirm':{fail(Array.isArray(d.items)&&d.items.length>0&&d.items.length<=100,'引落を選んでください');let combined=s;const unique=new Set();for(const item of d.items){fail(['plan','bill'].includes(item.kind)&&!unique.has(item.id),'引落の指定が重複しています');unique.add(item.id);combined=applyBudgetCommand(combined,{type:item.kind==='bill'?'bill.confirm':'plans.confirm',data:item.kind==='bill'?{...item,reconcile:item.reconcile??d.reconcile}:{items:[{...item,reconcile:item.reconcile??d.reconcile}]}},context);}return combined;}
  case 'plans.confirm':{
   fail(Array.isArray(d.items)&&d.items.length>0&&d.items.length<=100,'対象の引落を選んでください');

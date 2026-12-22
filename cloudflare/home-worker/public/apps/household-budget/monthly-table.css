@@ -87,3 +87,31 @@ td.date { color:var(--muted); white-space:nowrap; font-size:.8125rem; }
 }
 
 #error { color:#9c3453; }
+.table-heading{display:flex;align-items:center;justify-content:space-between;gap:5px;padding-right:7px}
+.table-action{color:var(--accent);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:3px 7px;min-height:28px;font-size:.8125rem}
+.table-edit{color:var(--accent);background:transparent;border:0;text-align:inherit;padding:3px 0;min-height:28px;font-size:inherit;overflow-wrap:anywhere}
+#expenses td.group-add{text-align:left;padding-left:24px}
+#message{width:min(100% - 24px,1140px);margin:auto;color:var(--muted)}
+#dialog{width:min(560px,calc(100% - 20px));max-width:none;max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px;padding:0 13px 8px;color:inherit;background:var(--paper)}
+#dialog::backdrop{background:#30273468}
+#dialog [hidden]{display:none!important}
+#dialog .dialog-bar,#dialog .form-actions{position:sticky;display:flex;gap:6px;align-items:center;justify-content:space-between;background:var(--paper);padding:5px 0;z-index:2}
+#dialog .dialog-bar{top:0;border-bottom:1px solid var(--line)}
+#dialog .form-actions{bottom:0;border-top:1px solid var(--line);margin-top:6px;justify-content:flex-end}
+#dialog label{display:block;min-width:0;margin:6px 0;font-size:.875rem;font-weight:650}
+#dialog :is(input,select,textarea){display:block;width:100%;min-width:0;min-height:40px;margin-top:3px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:inherit;font:inherit;font-size:16px}
+#dialog :is(input,select,textarea)[type=checkbox]{display:inline-block;width:17px;min-height:17px;margin:0 6px 0 0;vertical-align:middle}
+#dialog button{min-height:40px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:inherit}
+#dialog .primary{background:var(--accent);border-color:var(--accent);color:white;font-weight:700}
+#dialog summary{padding:8px 0;cursor:pointer;font-size:.875rem}
+#dialog .expense-basics,#dialog .form-grid,#dialog .expense-extra-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 9px}
+#dialog .expense-amount{font-size:1.8rem;background:#f8edf3;min-height:54px;font-weight:740}
+#dialog :is(.expense-payment-main,.expense-payment-other,.expense-choices,.pay-buttons,.actions){display:flex;gap:5px;flex-wrap:wrap}
+#dialog .expense-payment fieldset,#dialog fieldset{min-width:0;border:0;margin:0 0 5px;padding:0}
+#dialog .expense-payment-main button{flex:1 1 0;min-height:48px}
+#dialog button[aria-pressed=true],#dialog button.active{background:#f3e2ec;border-color:var(--accent);color:var(--accent)}
+#dialog .expense-selection-mark{display:none}
+#dialog button[aria-pressed=true] .expense-selection-mark{display:inline;margin-left:4px}
+#dialog p,#dialog .metric{font-size:.875rem;margin:6px 0}
+#dialog .error{color:#a33851}
+@media(max-width:440px){.table-action,.table-edit{min-height:34px}}

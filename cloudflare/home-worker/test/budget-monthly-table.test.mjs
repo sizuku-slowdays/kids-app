@@ -54,3 +54,17 @@ test('a posted card settlement alone is not used to invent a card plan amount',(
  assert.equal(after.planned.totals.balance,null);
  assert.equal(after.actual.totals.expense,0);
 });
+
+test('editing a forecast fixed payment saves one monthly override and no other generated plans',()=>{
+ const today='2026-12-22';
+ let state=newBudget();
+ const run=(type,data)=>{state=applyBudgetCommand(state,{type,data},{today,eventId:'monthly-override'});};
+ run('rule.save',{id:'school',name:'学校費',payment:'bank-1',day:14,amount:2840,schedule:{start:'2026-12',frequency:'monthly'}});
+ run('plan.edit',{id:'fixed:school:2027-01',version:1,generatedMonth:'2027-01',monthEdit:true,amount:4500,dueDate:'2027-01-15'});
+ assert.deepEqual(state.plans.map(p=>[p.id,p.amount,p.dueDate]),[['fixed:school:2027-01',4500,'2027-01-15']]);
+ assert.equal(state.rules[0].amount,2840);
+ assert.equal(state.bills.length,0);
+ assert.throws(()=>run('plan.edit',{id:'fixed:school:2027-01',version:1,generatedMonth:'2027-01',amount:8000}),/作成済み/);
+ const next=monthlyTable(state,today,'2027-02');
+ assert.equal(next.planned.expenses.flatMap(group=>group.own).find(row=>row.name==='学校費').amount,2840);
+});

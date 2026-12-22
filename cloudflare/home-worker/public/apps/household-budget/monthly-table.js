@@ -1,3 +1,5 @@
+import {openMonthlyForm} from './app.js?v=20261222-monthly-entry';
+
 const byId = id => document.getElementById(id);
 const create = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -10,7 +12,37 @@ const dateLabel = date => date ? date.slice(5).replace('-', '/') : '—';
 const amountLabel = value => value === null ? '—' : yen.format(value)+'円';
 const modes = document.querySelectorAll('[data-mode]');
 const tableBody = id => document.querySelector('#'+id+' tbody');
-let model, mode = 'actual', loading = false;
+let model, mode = 'actual', loading = false, opening = false;
+const expanded = new Map();
+const groupKey = key => model.month+':'+mode+':'+key;
+
+async function openAction(action) {
+  if (loading || opening) return;
+  opening = true;
+  const error = byId('error');
+  error.hidden = true;
+  try {
+    await openMonthlyForm(action,{targetMonth:model.month,refresh:()=>loadMonth(model.month)});
+  } catch (failure) {
+    const notice=error.isConnected?error:byId('message');
+    notice.textContent=failure.message;
+    notice.hidden=false;
+  } finally {
+    opening=false;
+  }
+}
+function actionButton(label, action, key, className='table-action') {
+  const control=create('button',label,className);
+  control.type='button';
+  control.dataset.returnFocus=key;
+  control.onclick=()=>openAction(action);
+  return control;
+}
+const detailAction = item => ({...item.action,name:item.name,date:item.date,amount:item.amount});
+const canAdd = () => mode==='planned'||model.month<=model.today.slice(0,7);
+const expenseAdd = accountId => ({type:mode==='planned'?'withdrawal-add':'expense-add',accountId});
+const incomeAdd = incomeName => ({type:mode==='planned'?'income-plan-add':'income-add',incomeName});
+
 
 function amountCell(tag, value, {partial, note} = {}) {
   const node = create(tag, amountLabel(value), value < 0 ? 'negative' : '');
@@ -27,12 +59,17 @@ function tableRow(label, value, options) {
   row.append(rowLabel(label), amountCell('td',value,options));
   return row;
 }
-function inlineItems(name, items) {
+function inlineItems(name, items, key) {
   const details = create('details',undefined,'items');
+  const expansionKey=groupKey(key);
+  details.open=expanded.get(expansionKey)||false;
+  details.addEventListener('toggle',()=>expanded.set(expansionKey,details.open));
   details.append(create('summary',name));
   const lines = create('div');
   for (const item of items) {
-    lines.append(create('span',dateLabel(item.date)+' '+item.name+'　'+amountLabel(item.amount)));
+    const label=dateLabel(item.date)+' '+item.name+'　'+amountLabel(item.amount);
+    lines.append(item.action?actionButton(label+' ✎',detailAction(item),
+      key+':'+item.action.id,'table-edit'):create('span',label));
   }
   details.append(lines);
   return details;
@@ -40,7 +77,13 @@ function inlineItems(name, items) {
 function drawIncome(data) {
   tableBody('income').replaceChildren(...data.map(group => {
     const row = tableRow(group.name,group.amount);
-    if (group.items.length) row.firstChild.replaceChildren(inlineItems(group.name,group.items));
+    if (group.items.length) row.firstChild.replaceChildren(inlineItems(group.name,group.items,'income:'+group.id));
+    if(canAdd()){
+      const label=group.amount===null?'＋ 登録':'＋';
+      const add=actionButton(label,incomeAdd(group.name),'income-add:'+group.id);
+      add.setAttribute('aria-label',group.name+'を追加');
+      row.lastChild.append(' ',add);
+    }
     return row;
   }));
 }
@@ -49,17 +92,29 @@ function drawExpenses(groups) {
   for (const [index,group] of groups.entries()) {
     const head = tableRow(group.name,group.amount,{partial:group.partial});
     head.className = 'group';
+    const expansionKey=groupKey('expense:'+group.id);
     const expand = create('button',group.name,'expander');
     expand.type = 'button';
     const children = group.cards.map(card => {
       const row = tableRow(card.name,card.amount,{partial:card.partial});
-      row.firstChild.replaceChildren(inlineItems(card.name,card.items));
+      row.firstChild.replaceChildren(inlineItems(card.name,card.items,'card:'+card.id));
       return row;
     });
     for (const item of group.own) {
       const row = tableRow(item.name,item.amount,{partial:item.amount===null});
+      if(item.action)row.firstChild.replaceChildren(actionButton(item.name+' ✎',detailAction(item),
+        'expense-edit:'+item.action.id,'table-edit'));
       row.firstChild.append(create('small',' '+dateLabel(item.date),'date'));
       children.push(row);
+    }
+    if(canAdd()&&!['unassigned','card-unassigned'].includes(group.id)){
+      const addRow=create('tr'), cell=create('td');
+      cell.colSpan=2;
+      const label='＋ '+group.name+(mode==='planned'?'の支出予定を追加':'の支出を追加');
+      cell.className='group-add';
+      cell.append(actionButton(label,expenseAdd(group.id),'expense-add:'+group.id));
+      addRow.append(cell);
+      children.push(addRow);
     }
     for (const [childIndex,child] of children.entries()) {
       child.className = 'child';
@@ -70,8 +125,12 @@ function drawExpenses(groups) {
       expand.setAttribute('aria-expanded',String(open));
       for (const child of children) child.hidden = !open;
     };
-    setExpanded(group.cards.length > 0);
-    expand.addEventListener('click',()=>setExpanded(expand.getAttribute('aria-expanded')==='false'));
+    setExpanded(expanded.get(expansionKey)??group.cards.length>0);
+    expand.addEventListener('click',()=>{
+      const open=expand.getAttribute('aria-expanded')==='false';
+      expanded.set(expansionKey,open);
+      setExpanded(open);
+    });
     head.firstChild.replaceChildren(expand);
     rows.push(head,...children);
   }
@@ -90,12 +149,22 @@ function drawBalances(balances) {
     const row = tableRow(item.name,item.amount,{note:item.amount!==null&&item.partial?'暫定':''});
     const reference = mode==='actual'?(item.date?.replaceAll('-','/')||'—'):item.amount===null?'—':'月末';
     row.lastChild.before(create('td',reference,'date'));
+    if(mode==='actual'&&model.month===model.today.slice(0,7)){
+      const edit=actionButton(amountLabel(item.amount)+' ✎',{type:'balance',id:item.id},'balance:'+item.id,'table-edit');
+      edit.setAttribute('aria-label',item.name+'の残高を更新');
+      row.lastChild.replaceChildren(edit);
+    }
     return row;
   }));
 }
 function render() {
   const month=model.month;
   const data=model[mode];
+  for(const [id,label] of [['add-income','収入'],['add-expense','支出']]){
+    const control=byId(id);
+    control.textContent='＋ '+label+(mode==='planned'?'予定':'');
+    control.disabled=!canAdd();
+  }
   byId('month').dateTime=month;
   byId('month').textContent=month.slice(0,4)+'年'+Number(month.slice(5))+'月';
   updateControls();
@@ -131,18 +200,25 @@ async function loadMonth(month='') {
   if(loading)return;
   loading=true;
   updateControls();
-  byId('error').hidden=true;
+  const error=byId('error');
+  error.hidden=true;
   try {
     const query=new URLSearchParams();
     if(month)query.set('month',month);
     const response=await fetch('../../api/household-budget/monthly-table?'+query,{cache:'no-store'});
-    if(response.status===401||response.status===403)throw Error('家計簿へ戻り、本人のアカウントでログインしてください。');
+    if(response.status===401||response.status===403){
+      model=null;
+      for(const id of ['income','expenses','balances'])tableBody(id).replaceChildren();
+      byId('totals').replaceChildren();
+      byId('add-income').disabled=byId('add-expense').disabled=true;
+      throw Error('家計簿へ戻り、本人のアカウントでログインしてください。');
+    }
     if(!response.ok)throw Error('月別家計表を読み込めませんでした。時間をおいて開き直してください。');
     model=await response.json();
     render();
   }catch(error){
-    byId('error').textContent=error.message;
-    byId('error').hidden=false;
+    const notice=byId('error');
+    if(notice){notice.textContent=error.message;notice.hidden=false;}
   }finally{
     loading=false;
     updateControls();
@@ -155,4 +231,9 @@ for(const button of modes)button.addEventListener('click',()=>{
   mode=button.dataset.mode;
   if(model)render();
 });
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&!byId('dialog').open&&model)loadMonth(model.month);
+});
+byId('add-expense').onclick=()=>openAction(expenseAdd());
+byId('add-income').onclick=()=>openAction(incomeAdd());
 loadMonth();
